@@ -22,7 +22,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import beatslide  # noqa: E402
+import autopost  # noqa: E402
 from dashboard.server import win_time  # noqa: E402
 
 HAS_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
@@ -54,36 +54,36 @@ def probe(path):
 
 class HookDayTest(unittest.TestCase):
     def test_holidays_land_on_their_date(self):
-        self.assertEqual(beatslide.hook_day("how it feels during Christmas Eve >>"), ("date", (12, 24), "night"))
-        self.assertEqual(beatslide.hook_day("how it feels during Christmas morning >>"), ("date", (12, 25), "morning"))
-        self.assertEqual(beatslide.hook_day("how it feels during New Year’s Eve >>"), ("date", (12, 31), "night"))
-        self.assertEqual(beatslide.hook_day("how it feels during Halloween >>"), ("date", (10, 31), "night"))
+        self.assertEqual(autopost.hook_day("how it feels during Christmas Eve >>"), ("date", (12, 24), "night"))
+        self.assertEqual(autopost.hook_day("how it feels during Christmas morning >>"), ("date", (12, 25), "morning"))
+        self.assertEqual(autopost.hook_day("how it feels during New Year’s Eve >>"), ("date", (12, 31), "night"))
+        self.assertEqual(autopost.hook_day("how it feels during Halloween >>"), ("date", (10, 31), "night"))
 
     def test_weekdays_and_time_of_day(self):
-        self.assertEqual(beatslide.hook_day("how it feels during a Thursday game night >>"), ("weekday", 3, "night"))
-        self.assertEqual(beatslide.hook_day("how it feels during a Monday morning >>"), ("weekday", 0, "morning"))
-        self.assertEqual(beatslide.hook_day("how it feels during a lazy Sunday >>"), ("weekday", 6, None))
+        self.assertEqual(autopost.hook_day("how it feels during a Thursday game night >>"), ("weekday", 3, "night"))
+        self.assertEqual(autopost.hook_day("how it feels during a Monday morning >>"), ("weekday", 0, "morning"))
+        self.assertEqual(autopost.hook_day("how it feels during a lazy Sunday >>"), ("weekday", 6, None))
 
     def test_hooks_without_a_day(self):
-        self.assertIsNone(beatslide.hook_day("how it feels during Christmas market season >>"))
-        self.assertIsNone(beatslide.hook_day("how it feels during a 3am walk >>"))
-        self.assertIsNone(beatslide.hook_day(""))
+        self.assertIsNone(autopost.hook_day("how it feels during Christmas market season >>"))
+        self.assertIsNone(autopost.hook_day("how it feels during a 3am walk >>"))
+        self.assertIsNone(autopost.hook_day(""))
 
 
 class SlotFitsTest(unittest.TestCase):
     def test_holiday_needs_its_date_and_part_of_day(self):
         want = ("date", (12, 24), "night")
-        self.assertTrue(beatslide.slot_fits(datetime(2026, 12, 24, 19, 0), want, set()))
-        self.assertFalse(beatslide.slot_fits(datetime(2026, 12, 24, 12, 0), want, set()))
-        self.assertFalse(beatslide.slot_fits(datetime(2026, 12, 23, 19, 0), want, set()))
+        self.assertTrue(autopost.slot_fits(datetime(2026, 12, 24, 19, 0), want, set()))
+        self.assertFalse(autopost.slot_fits(datetime(2026, 12, 24, 12, 0), want, set()))
+        self.assertFalse(autopost.slot_fits(datetime(2026, 12, 23, 19, 0), want, set()))
 
     def test_weekday_hooks_skip_used_days_and_holidays(self):
         thursday = datetime(2026, 12, 24, 19, 0)  # also Christmas Eve
         want = ("weekday", 3, None)
-        self.assertTrue(beatslide.slot_fits(thursday, want, set()))
-        self.assertFalse(beatslide.slot_fits(thursday, want, {thursday.date()}))
-        self.assertFalse(beatslide.slot_fits(thursday, want, set(), holiday_days={date(2026, 12, 24)}))
-        self.assertFalse(beatslide.slot_fits(datetime(2026, 12, 23, 19, 0), want, set()))
+        self.assertTrue(autopost.slot_fits(thursday, want, set()))
+        self.assertFalse(autopost.slot_fits(thursday, want, {thursday.date()}))
+        self.assertFalse(autopost.slot_fits(thursday, want, set(), holiday_days={date(2026, 12, 24)}))
+        self.assertFalse(autopost.slot_fits(datetime(2026, 12, 23, 19, 0), want, set()))
 
 
 class WinTimeTest(unittest.TestCase):
@@ -103,19 +103,19 @@ class RunLockTest(unittest.TestCase):
         # a lock file of its own, so a real run going on in the project doesn't fail the test
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        with mock.patch.object(beatslide, "ROOT", Path(tmp.name)), beatslide.run_lock() as first:
+        with mock.patch.object(autopost, "ROOT", Path(tmp.name)), autopost.run_lock() as first:
             self.assertTrue(first)
-            with beatslide.run_lock() as second:
+            with autopost.run_lock() as second:
                 self.assertFalse(second)
-        with mock.patch.object(beatslide, "ROOT", Path(tmp.name)), beatslide.run_lock() as again:
+        with mock.patch.object(autopost, "ROOT", Path(tmp.name)), autopost.run_lock() as again:
             self.assertTrue(again)
 
 
 class SlideTimesTest(unittest.TestCase):
-    cfg = dict(beatslide.DEFAULT_CONFIG)
+    cfg = dict(autopost.DEFAULT_CONFIG)
 
     def test_without_a_sound(self):
-        ends = beatslide.slide_times(4, None, self.cfg)
+        ends = autopost.slide_times(4, None, self.cfg)
         self.assertEqual(len(ends), 4)
         self.assertGreaterEqual(ends[0], self.cfg["hook_seconds"])
         steps = np.diff(ends)
@@ -128,11 +128,11 @@ class SlideTimesTest(unittest.TestCase):
             with self.subTest(bpm=bpm), tempfile.TemporaryDirectory() as tmp:
                 wav = Path(tmp) / "clicks.wav"
                 click_track(wav, bpm=bpm, first=first)
-                beatslide._BEATS.clear()
-                found, _, duration = beatslide.beat_info(wav)
+                autopost._BEATS.clear()
+                found, _, duration = autopost.beat_info(wav)
                 self.assertAlmostEqual(found, bpm, delta=0.3)
                 self.assertAlmostEqual(duration, 14.0, delta=0.1)
-                ends = beatslide.slide_times(5, wav, self.cfg)
+                ends = autopost.slide_times(5, wav, self.cfg)
                 self.assertGreaterEqual(ends[0], self.cfg["hook_seconds"])
                 beat = 60 / bpm
                 for t in ends:
@@ -143,7 +143,7 @@ class SlideTimesTest(unittest.TestCase):
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
 class BuildVideoTest(unittest.TestCase):
     def test_slideshow_video(self):
-        cfg = beatslide.load_config()
+        cfg = autopost.load_config()
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             sources = []
@@ -155,13 +155,13 @@ class BuildVideoTest(unittest.TestCase):
             click_track(wav, bpm=120)
             out = tmp / "out"
             out.mkdir()
-            files = beatslide.build_slideshow_video(sources, out, "how it feels during a test >>", cfg, wav)
+            files = autopost.build_slideshow_video(sources, out, "how it feels during a test >>", cfg, wav)
             self.assertEqual(files, ["video.mp4"])
             info = probe(out / "video.mp4")
             video = next(s for s in info["streams"] if s["codec_type"] == "video")
             self.assertEqual((video["width"], video["height"]), (1080, 1920))
             self.assertTrue(any(s["codec_type"] == "audio" for s in info["streams"]))
-            ends = beatslide.slide_times(3, wav, cfg)
+            ends = autopost.slide_times(3, wav, cfg)
             self.assertAlmostEqual(float(info["format"]["duration"]), ends[-1] + cfg["fade_out"], delta=0.15)
 
 
@@ -169,15 +169,15 @@ class AlertsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         tmp = Path(self.tmp.name)
-        self.patches = [mock.patch.object(beatslide, "STATE", tmp / "state.json"),
-                        mock.patch.object(beatslide, "LOGS", tmp / "logs")]
+        self.patches = [mock.patch.object(autopost, "STATE", tmp / "state.json"),
+                        mock.patch.object(autopost, "LOGS", tmp / "logs")]
         for p in self.patches:
             p.start()
         self.shown = []
-        notify = mock.patch.object(beatslide, "notify", side_effect=lambda title, msg, cfg: self.shown.append(msg) or True)
+        notify = mock.patch.object(autopost, "notify", side_effect=lambda title, msg, cfg: self.shown.append(msg) or True)
         notify.start()
         self.patches.append(notify)
-        self.cfg = dict(beatslide.DEFAULT_CONFIG)
+        self.cfg = dict(autopost.DEFAULT_CONFIG)
 
     def tearDown(self):
         for p in self.patches:
@@ -189,40 +189,40 @@ class AlertsTest(unittest.TestCase):
             return fn(*args)
 
     def test_running_low_alerts_once_a_day(self):
-        self.quiet(beatslide.send_alerts, [("low", "running low")], self.cfg)
-        self.quiet(beatslide.send_alerts, [("low", "running low")], self.cfg)
+        self.quiet(autopost.send_alerts, [("low", "running low")], self.cfg)
+        self.quiet(autopost.send_alerts, [("low", "running low")], self.cfg)
         self.assertEqual(self.shown, ["running low"])
 
     def test_crashes_always_alert(self):
-        self.quiet(beatslide.send_alerts, [("crash", "crashed")], self.cfg)
-        self.quiet(beatslide.send_alerts, [("crash", "crashed")], self.cfg)
+        self.quiet(autopost.send_alerts, [("crash", "crashed")], self.cfg)
+        self.quiet(autopost.send_alerts, [("crash", "crashed")], self.cfg)
         self.assertEqual(self.shown, ["crashed", "crashed"])
 
     def test_auto_alerts_on_a_refused_video(self):
         def push(_args):
             print("  FAILED 2027-01-01_1200_test: TikTok said no")
             return 0
-        with mock.patch.object(beatslide, "cmd_build"), mock.patch.object(beatslide, "cmd_push", side_effect=push), \
-                mock.patch.object(beatslide, "cmd_sync"), \
-                mock.patch.object(beatslide, "runway", return_value=(30, datetime(2030, 1, 1), False)):
-            code = self.quiet(beatslide.cmd_auto, None)
+        with mock.patch.object(autopost, "cmd_build"), mock.patch.object(autopost, "cmd_push", side_effect=push), \
+                mock.patch.object(autopost, "cmd_sync"), \
+                mock.patch.object(autopost, "runway", return_value=(30, datetime(2030, 1, 1), False)):
+            code = self.quiet(autopost.cmd_auto, None)
         self.assertEqual(code, 0)
         self.assertEqual(len(self.shown), 1)
         self.assertIn("1 video(s) failed", self.shown[0])
         self.assertIn("TikTok said no", self.shown[0])
 
     def test_auto_alerts_on_a_crash(self):
-        with mock.patch.object(beatslide, "cmd_build", side_effect=RuntimeError("boom")):
-            code = self.quiet(beatslide.cmd_auto, None)
+        with mock.patch.object(autopost, "cmd_build", side_effect=RuntimeError("boom")):
+            code = self.quiet(autopost.cmd_auto, None)
         self.assertEqual(code, 1)
         self.assertEqual(self.shown, ["The automatic run crashed. The reason is in logs/auto.log."])
-        self.assertIn("boom", (beatslide.LOGS / "auto.log").read_text(encoding="utf-8"))
+        self.assertIn("boom", (autopost.LOGS / "auto.log").read_text(encoding="utf-8"))
 
     def test_auto_is_quiet_when_all_is_well(self):
-        with mock.patch.object(beatslide, "cmd_build"), mock.patch.object(beatslide, "cmd_push", return_value=0), \
-                mock.patch.object(beatslide, "cmd_sync"), \
-                mock.patch.object(beatslide, "runway", return_value=(30, datetime(2030, 1, 1), False)):
-            self.quiet(beatslide.cmd_auto, None)
+        with mock.patch.object(autopost, "cmd_build"), mock.patch.object(autopost, "cmd_push", return_value=0), \
+                mock.patch.object(autopost, "cmd_sync"), \
+                mock.patch.object(autopost, "runway", return_value=(30, datetime(2030, 1, 1), False)):
+            self.quiet(autopost.cmd_auto, None)
         self.assertEqual(self.shown, [])
 
 

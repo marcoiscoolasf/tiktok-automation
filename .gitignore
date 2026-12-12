@@ -29,7 +29,7 @@ samples/
 
 # dashboard thumbnails
 .cache/
-.beatslide.lock
+.autopost.lock
 
 # local tooling and scratch renders
 .claude/

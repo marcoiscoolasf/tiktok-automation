@@ -1,1 +1,1 @@
-"""Beatslide's local dashboard: python beatslide.py dashboard"""
+"""The local dashboard: python autopost.py dashboard"""

@@ -1,8 +1,8 @@
-<p align="center"><img src="docs/banner.png" alt="Beatslide"></p>
+<p align="center"><img src="docs/banner.png" alt="TikTok Automation"></p>
 
-# <img src="docs/logo.svg" width="34" align="top" alt=""> Beatslide
+# <img src="docs/logo.svg" width="34" align="top" alt=""> TikTok Automation
 
-Beatslide turns folders of images into TikTok slideshow videos and **posts them on a schedule,
+TikTok Automation turns folders of images into TikTok slideshow videos and **posts them on a schedule,
 automatically**. Drop in your images, add a few of your own sounds, and it does the rest: it
 renders the videos, uploads them a few days ahead, and records what went live.
 
@@ -34,8 +34,8 @@ sounds and the run logs:
 - A TikTok account and a free Zernio account.
 
 ```
-git clone https://github.com/marcoiscoolasf/beatslide.git
-cd beatslide
+git clone https://github.com/marcoiscoolasf/tiktok-automation.git
+cd tiktok-automation
 pip install -r requirements.txt
 ```
 
@@ -52,7 +52,7 @@ pip install -r requirements.txt
 5. Put a few sounds (mp3, m4a or wav) in `sounds/`.
 6. Check the key and account. Nothing gets posted:
    ```
-   python beatslide.py check
+   python autopost.py check
    ```
    It shows the connected account, the privacy levels TikTok allows it, and Zernio's
    verdict on the next video (`"canPublish": true` means it's good to go).
@@ -63,7 +63,7 @@ pip install -r requirements.txt
    ```
 
 **First test:** the example config starts with `"privacy_level": "SELF_ONLY"`, so only you can
-see what gets posted. Post one video with `python beatslide.py push --now <id>`, check it in the
+see what gets posted. Post one video with `python autopost.py push --now <id>`, check it in the
 TikTok app, then set the privacy to `"PUBLIC_TO_EVERYONE"`.
 
 ## Day to day: fill the inbox
@@ -99,7 +99,7 @@ the notifications off.
 ## The dashboard
 
 ```
-python beatslide.py dashboard
+python autopost.py dashboard
 ```
 
 Opens http://127.0.0.1:8765. It runs on your computer only and never shows your API key. It has a
@@ -137,9 +137,9 @@ The **Check what went live** button runs the same check as step 4 above.
    ```
    Round 1 uses the best version of each scene (brightest and clearest). Round 2 uses the next
    best, so the same plan gives a second batch of videos later.
-5. The next run turns them into videos, or run `python beatslide.py build` yourself.
+5. The next run turns them into videos, or run `python autopost.py build` yourself.
 
-To rearrange the schedule afterwards, run `python beatslide.py reschedule`. Hooks that name a day
+To rearrange the schedule afterwards, run `python autopost.py reschedule`. Hooks that name a day
 land on it:
 
 - Holiday hooks (Christmas Eve, Christmas morning, New Year's Eve, New Year's Day, Valentine's Day,
@@ -148,7 +148,7 @@ land on it:
 
 ## Commands
 
-All commands are `python beatslide.py <command>`.
+All commands are `python autopost.py <command>`.
 
 | Command | What it does |
 |---|---|
@@ -186,9 +186,9 @@ of the dashboard lists every setting with a plain description. The main ones:
 | `zernio_account_id` | `""` | which account to post to when Zernio has several |
 | `low_stock_days` | `7` | warn when fewer days of videos than this are left |
 | `notify` | `true` | Windows notifications when a run needs you |
-| `task_name` | `"Beatslide auto-post"` | the name of the Windows task |
+| `task_name` | `"TikTok auto-post"` | the name of the Windows task |
 
-After changing how videos look, run `python beatslide.py restyle` to redo the ones not uploaded yet.
+After changing how videos look, run `python autopost.py restyle` to redo the ones not uploaded yet.
 
 `slideshow_format` can also be `"photo"` for swipeable TikTok photo posts. Those can only use
 music from TikTok's own library, chosen with `music.txt` in the folder (`<clip id> | <name>`).
@@ -215,7 +215,7 @@ For a new account, 1 to 3 posts a day is the usual sweet spot. More rarely helps
   `midjourney_export/`) are all in `.gitignore`.
 - To remove the automatic task:
   ```
-  Unregister-ScheduledTask -TaskName 'Beatslide auto-post' -Confirm:$false
+  Unregister-ScheduledTask -TaskName 'TikTok auto-post' -Confirm:$false
   ```
 
 ## Tests
@@ -230,4 +230,4 @@ the holiday dates, the run lock and the notifications. The video tests need ffmp
 ## License
 
 MIT, see [LICENSE](LICENSE). TikTok Sans is under the SIL Open Font License, see
-[fonts/OFL.txt](fonts/OFL.txt). Beatslide isn't made by or affiliated with TikTok.
+[fonts/OFL.txt](fonts/OFL.txt). This project isn't made by or affiliated with TikTok.

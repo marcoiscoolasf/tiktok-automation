@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Beatslide</title>
+<title>TikTok Automation</title>
 <script>
   (function () {
     var saved = localStorage.getItem("theme");
@@ -44,7 +44,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 /* shell: sidebar + page */
 .app { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
 .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 18px; padding: 18px 12px 16px; border-right: 1px solid var(--rule); }
-.wordmark { display: flex; align-items: center; gap: 9px; padding: 0 6px; color: var(--ink); font-weight: 750; font-size: 17px; letter-spacing: -.03em; }
+.wordmark { display: flex; align-items: center; gap: 9px; padding: 0 6px; color: var(--ink); font-weight: 750; font-size: 15.5px; letter-spacing: -.02em; white-space: nowrap; }
 .wordmark:hover { text-decoration: none; }
 .wordmark .logo { width: 26px; height: 26px; flex: none; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 8px; min-width: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--white); }
@@ -292,7 +292,7 @@ pre.log .h { font-weight: 700; } pre.log .e { color: var(--bad); } pre.log .ok {
 <body>
 <div class="app">
   <aside class="side">
-    <a class="wordmark" href="#today"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#111113"/><rect x="12.5" y="20" width="10.5" height="24" rx="3.5" fill="#f4f4f5"/><rect x="26.75" y="11" width="10.5" height="42" rx="3.5" fill="#ff5436"/><rect x="41" y="17" width="10.5" height="30" rx="3.5" fill="#f4f4f5"/></svg><span>beatslide</span></a>
+    <a class="wordmark" href="#today"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#111113"/><rect x="12.5" y="20" width="10.5" height="24" rx="3.5" fill="#f4f4f5"/><rect x="26.75" y="11" width="10.5" height="42" rx="3.5" fill="#ff5436"/><rect x="41" y="17" width="10.5" height="30" rx="3.5" fill="#f4f4f5"/></svg><span>TikTok Automation</span></a>
     <div class="brand"><div class="avatar" id="avatar"></div><div class="who"><div class="nm" id="acctName">Your account</div><div class="sub" id="acctSub">loading account…</div></div></div>
     <nav id="nav"></nav>
     <div class="sidefoot">
@@ -414,7 +414,7 @@ pre.log .h { font-weight: 700; } pre.log .e { color: var(--bad); } pre.log .ok {
       </dl></section>
     <section class="panel"><h2>Logs <span class="aside opt" id="logTabs"></span></h2><pre class="log" id="logView"></pre></section>
     <section class="panel"><h2>Settings <span class="aside">config.json</span></h2>
-      <p class="note">Change these in config.json. After changing how videos look, run <code>python beatslide.py restyle</code> to redo the videos not uploaded yet.</p>
+      <p class="note">Change these in config.json. After changing how videos look, run <code>python autopost.py restyle</code> to redo the videos not uploaded yet.</p>
       <div class="scroll"><table class="t" id="config"></table></div></section>
   </section>
   </main>
@@ -895,7 +895,7 @@ const runWhen = (iso, raw) => { const d = parse(iso); return d ? `${dayWords(d)}
 const RESULT = { "0": "finished without problems", "1": "ended with an error", "267009": "is running right now", "267011": "has not run yet", "267014": "was stopped" };
 function renderRuns() {
   const t = S.task || {}, c = S.config, svc = esc(cap1(c.poster));
-  $("taskLead").innerHTML = !t.supported ? "Automatic runs are only checked on Windows here. On a Mac or Linux, run <code>python beatslide.py auto</code> from cron."
+  $("taskLead").innerHTML = !t.supported ? "Automatic runs are only checked on Windows here. On a Mac or Linux, run <code>python autopost.py auto</code> from cron."
     : !t.registered ? "Automatic posting is <b>off</b>. Run <code>setup_daily_task.ps1</code> once to turn it on."
     : `Automatic posting is <b>on</b>. Windows runs it every day at 09:00 and 21:00, or as soon as the computer is on if it was off then. The next run is <b>${runWhen(t.next_iso, t.next_run)}</b>. ${t.last_iso ? `The last run, ${runWhen(t.last_iso, t.last_run)}, ${RESULT[t.last_result] || "ended with code " + esc(t.last_result)}.` : "It has not run yet."}`;
   $("steps").innerHTML = [

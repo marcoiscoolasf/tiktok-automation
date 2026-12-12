@@ -1,4 +1,4 @@
-"""Beatslide's local dashboard: `python beatslide.py dashboard`.
+"""The local dashboard: `python autopost.py dashboard`.
 
 Serves one page on http://127.0.0.1:<port> that shows everything the pipeline knows:
 queue, schedule, what is on TikTok, what went live, sounds, inbox, the Midjourney library,
@@ -94,7 +94,7 @@ class Dashboard:
         if sys.platform != "win32":
             return {"supported": False}
         try:
-            name = self.f.load_config().get("task_name") or "Beatslide auto-post"
+            name = self.f.load_config().get("task_name") or "TikTok auto-post"
             r = subprocess.run(["schtasks", "/Query", "/TN", name, "/FO", "LIST", "/V"],
                                capture_output=True, text=True, timeout=10)
         except Exception as e:
@@ -462,7 +462,7 @@ class Dashboard:
 
 def make_handler(dash):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "beatslide-dashboard"
+        server_version = "tiktok-automation-dashboard"
 
         def log_message(self, *_):
             pass

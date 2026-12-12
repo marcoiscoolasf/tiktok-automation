@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Beatslide: folders of images in, beat-synced TikTok slideshows out, posted on a schedule.
+"""TikTok Automation: folders of images in, beat-synced TikTok slideshows out, posted on a schedule.
 
-Drop images or clips into ./inbox, run `python beatslide.py build`, and get
+Drop images or clips into ./inbox, run `python autopost.py build`, and get
 ready-to-post TikTok posts (9:16 slides or video + caption + hashtags) in ./queue,
 each with a scheduled slot.
 
@@ -92,7 +92,7 @@ DEFAULT_CONFIG = {
     "min_lead_minutes": 20,
     "low_stock_days": 7,    # warn this many days before the videos run out (new images take time)
     "notify": True,         # Windows notification when an automatic run needs you
-    "task_name": "Beatslide auto-post",  # the Windows task setup_daily_task.ps1 registers
+    "task_name": "TikTok auto-post",  # the Windows task setup_daily_task.ps1 registers
 }
 
 
@@ -711,7 +711,7 @@ def cmd_build(args):
         else:
             print(f"  left {folder.name} in inbox because a post from it failed")
     if not args.dry_run:
-        print(f"\n{made} post(s) queued. `python beatslide.py push` schedules them on TikTok.")
+        print(f"\n{made} post(s) queued. `python autopost.py push` schedules them on TikTok.")
 
 
 def find_source(name):
@@ -1380,14 +1380,14 @@ def notify(title, message, cfg):
     script = (
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; "
         "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null; "
-        "$x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml($env:BEATSLIDE_TOAST); "
+        "$x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml($env:AUTOPOST_TOAST); "
         r"$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'; "
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show("
         "[Windows.UI.Notifications.ToastNotification]::new($x))"
     )
     try:
         r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                           env=dict(os.environ, BEATSLIDE_TOAST=xml), capture_output=True, text=True,
+                           env=dict(os.environ, AUTOPOST_TOAST=xml), capture_output=True, text=True,
                            timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return r.returncode == 0
     except (OSError, subprocess.SubprocessError):
@@ -1468,7 +1468,7 @@ def cmd_next(args):
     cfg = load_config()
     posts = queued_posts()
     if not posts:
-        print("Queue is empty. Add to inbox and run `python beatslide.py build`.")
+        print("Queue is empty. Add to inbox and run `python autopost.py build`.")
         return
     p = posts[0]
     caption = (p["_dir"] / "caption.txt").read_text(encoding="utf-8").strip()
@@ -1486,7 +1486,7 @@ def cmd_next(args):
     print("  - Paste the caption, then add a sound in TikTok")
     if cfg["ai_label_reminder"]:
         print("  - Turn on 'AI-generated content' (More options) if the images are AI")
-    print("  - Then run: python beatslide.py done")
+    print("  - Then run: python autopost.py done")
     if not args.no_open:
         os.startfile(p["_dir"])
 
@@ -1515,10 +1515,10 @@ WRITERS = {"build", "restyle", "reschedule", "push", "sync", "auto", "done"}
 
 
 class run_lock:
-    """An OS file lock on .beatslide.lock: freed by the OS even if the process dies, so it never goes stale."""
+    """An OS file lock on .autopost.lock: freed by the OS even if the process dies, so it never goes stale."""
 
     def __enter__(self):
-        self.f = open(ROOT / ".beatslide.lock", "a+")
+        self.f = open(ROOT / ".autopost.lock", "a+")
         try:
             if os.name == "nt":
                 import msvcrt
@@ -1539,7 +1539,7 @@ class run_lock:
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    ap = argparse.ArgumentParser(description="Beatslide: beat-synced TikTok slideshows, posted on a schedule")
+    ap = argparse.ArgumentParser(description="TikTok Automation: beat-synced slideshow videos, posted on a schedule")
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build", help="turn inbox files into queued posts")
     b.add_argument("--all", action="store_true", help="also post leftover images below min_slides")
@@ -1569,7 +1569,7 @@ def main():
     if args.cmd in WRITERS:
         with run_lock() as free:
             if not free:
-                msg = f"Another beatslide.py {'/'.join(sorted(WRITERS))} run is busy; try again when it ends."
+                msg = f"Another autopost.py {'/'.join(sorted(WRITERS))} run is busy; try again when it ends."
                 if args.cmd == "auto":  # the scheduled task: note it in the log and try next time
                     LOGS.mkdir(exist_ok=True)
                     with open(LOGS / "auto.log", "a", encoding="utf-8") as log:
