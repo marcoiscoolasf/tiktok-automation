@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 318" width="1200" height="318" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif">
+<title>How it works: drop images, render on the beat, upload ahead, posted on time</title>
+<rect x="0.5" y="0.5" width="1199" height="317" rx="18" fill="#0f0f11" stroke="#2a2a2f"/>
+<rect x="36.0" y="36" width="249.0" height="196" rx="14" fill="#17171a" stroke="#2a2a2f"/>
+<g transform="translate(58.0 58) scale(1.25)" fill="none" stroke="#ff5436" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/></g>
+<text x="263.0" y="78" text-anchor="end" fill="#55555c" font-size="15" font-weight="600">01</text>
+<text x="58.0" y="130" fill="#f4f4f5" font-size="20" font-weight="650">Drop images</text>
+<text x="58.0" y="160" fill="#a1a1aa" font-size="15">Put a folder of images in</text>
+<text x="58.0" y="182" fill="#a1a1aa" font-size="15">inbox/. Add a hook, caption</text>
+<text x="58.0" y="204" fill="#a1a1aa" font-size="15">or sound if you like.</text>
+<path d="M295.0 134 h24 m-7 -7 l7 7 l-7 7" fill="none" stroke="#55555c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="329.0" y="36" width="249.0" height="196" rx="14" fill="#17171a" stroke="#2a2a2f"/>
+<g transform="translate(351.0 58) scale(1.25)" fill="none" stroke="#ff5436" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/></g>
+<text x="556.0" y="78" text-anchor="end" fill="#55555c" font-size="15" font-weight="600">02</text>
+<text x="351.0" y="130" fill="#f4f4f5" font-size="20" font-weight="650">Render on the beat</text>
+<text x="351.0" y="160" fill="#a1a1aa" font-size="15">Hook on the first slide,</text>
+<text x="351.0" y="182" fill="#a1a1aa" font-size="15">cuts on your sound's beat,</text>
+<text x="351.0" y="204" fill="#a1a1aa" font-size="15">gentle zoom and a fade.</text>
+<path d="M588.0 134 h24 m-7 -7 l7 7 l-7 7" fill="none" stroke="#55555c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="622.0" y="36" width="249.0" height="196" rx="14" fill="#17171a" stroke="#2a2a2f"/>
+<g transform="translate(644.0 58) scale(1.25)" fill="none" stroke="#ff5436" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 8a4 4 0 0 1 0 8"/><path d="M12 12v8M9 15l3-3 3 3"/></g>
+<text x="849.0" y="78" text-anchor="end" fill="#55555c" font-size="15" font-weight="600">03</text>
+<text x="644.0" y="130" fill="#f4f4f5" font-size="20" font-weight="650">Upload ahead</text>
+<text x="644.0" y="160" fill="#a1a1aa" font-size="15">Sent to Zernio a few days</text>
+<text x="644.0" y="182" fill="#a1a1aa" font-size="15">before its time, with the</text>
+<text x="644.0" y="204" fill="#a1a1aa" font-size="15">time attached.</text>
+<path d="M881.0 134 h24 m-7 -7 l7 7 l-7 7" fill="none" stroke="#55555c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="915.0" y="36" width="249.0" height="196" rx="14" fill="#17171a" stroke="#2a2a2f"/>
+<g transform="translate(937.0 58) scale(1.25)" fill="none" stroke="#ff5436" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="m9.5 12 2 2 3.5-4"/></g>
+<text x="1142.0" y="78" text-anchor="end" fill="#55555c" font-size="15" font-weight="600">04</text>
+<text x="937.0" y="130" fill="#f4f4f5" font-size="20" font-weight="650">Posted on time</text>
+<text x="937.0" y="160" fill="#a1a1aa" font-size="15">Zernio publishes it on</text>
+<text x="937.0" y="182" fill="#a1a1aa" font-size="15">TikTok at its time, even</text>
+<text x="937.0" y="204" fill="#a1a1aa" font-size="15">when your PC is off.</text>
+<text x="600.0" y="282" text-anchor="middle" fill="#8b8b93" font-size="15">Each run, at 09:00 and 21:00, also checks which videos went live, and the local dashboard shows all of it.</text>
+</svg>
