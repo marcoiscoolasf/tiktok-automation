@@ -1,0 +1,33 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# your content and run data
+inbox/
+queue/
+scheduled/
+posted/
+failed/
+logs/
+state.json
+
+# python
+__pycache__/
+*.pyc
+
+# your Midjourney exports and plans (tools/mj_plan.example.json shows the format)
+midjourney_export/
+tools/mj_plan_*.json
+
+# sounds you supply (usually other people's music)
+sounds/
+samples/
+
+# dashboard thumbnails
+.cache/
+.fable.lock
+
+# local tooling and scratch renders
+.claude/
+/*.jpg

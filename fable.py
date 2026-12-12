@@ -1,0 +1,1505 @@
+#!/usr/bin/env python3
+"""fablevibez post factory.
+
+Drop images or clips into ./inbox, run `python fable.py build`, and get
+ready-to-post TikTok posts (9:16 slides or video + caption + hashtags) in ./queue,
+each with a scheduled slot.
+
+Automatic posting: `push` sends queued posts to a posting service (Zernio by default,
+or Upload-Post) with their slot as the scheduled time, so they publish even with this
+PC off. `sync` records which went live, and `auto` runs build + push + sync for the
+daily Windows task.
+Manual fallback: `next` opens the next post and copies its caption, `done` moves it to ./posted.
+"""
+import argparse
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, time, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+ROOT = Path(__file__).resolve().parent
+INBOX = ROOT / "inbox"
+USED = INBOX / "_used"
+QUEUE = ROOT / "queue"          # built, not yet sent anywhere
+SCHEDULED = ROOT / "scheduled"  # sent to Upload-Post, waiting for its slot
+POSTED = ROOT / "posted"
+FAILED = ROOT / "failed"
+LOGS = ROOT / "logs"
+ENV = ROOT / ".env"
+CONFIG = ROOT / "config.json"
+STATE = ROOT / "state.json"
+HOOKS = ROOT / "hooks.txt"
+CAPTIONS = ROOT / "captions.txt"
+
+W, H = 1080, 1920
+IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+VID_EXT = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
+MAX_SLIDES = 35  # TikTok photo post limit
+
+DEFAULT_CONFIG = {
+    "slides_per_post": 5,
+    "min_slides": 3,
+    "post_times": ["12:00", "19:00"],
+    "hook_on_cover": True,
+    "hook_on_video": True,
+    "hook_y": 0.50,
+    "hook_font_size": 68,
+    "hook_margin": 110,
+    "label_y": 0.66,
+    "label_font_size": 54,
+    "font": "fonts/TikTokSans.ttf",  # TikTok's own typeface (SIL OFL), bundled
+    "font_weight": "SemiBold",       # named style of a variable font; ignored for static fonts
+    "text_stroke": 0.04,             # outline width as a fraction of the font size
+    "text_shadow": 0.55,             # soft drop-shadow opacity, 0 = none
+    "film_grade": 0.6,
+    "jpeg_quality": 92,
+    "always_hashtags": ["#darkfantasy", "#fantasy", "#fyp"],
+    "extra_hashtags": [],
+    "extra_hashtags_per_post": 3,
+    "ai_label_reminder": True,
+    "poster": "zernio",
+    "zernio_base": "https://zernio.com/api/v1",
+    "zernio_account_id": "",
+    "uploadpost_user": "",
+    "uploadpost_base": "https://api.upload-post.com",
+    "privacy_level": "PUBLIC_TO_EVERYONE",
+    "is_aigc": True,
+    "ai_hashtag": "#aiart",
+    "auto_add_music": True,
+    "music_volume": 100,  # 0-100, the attached TikTok track's volume on video posts
+    # "video": slideshows are posted as videos with a sound from sounds_dir baked in (any sound,
+    # not only TikTok's licensed library). "photo": TikTok photo posts with library music.
+    "slideshow_format": "video",
+    "sounds_dir": "sounds",
+    "slide_seconds": 2.2,   # target time per image; cuts snap to the beat
+    "hook_seconds": 2.0,    # the first image (with the hook) stays at least this long
+    "slide_zoom": 0.03,     # gentle zoom per image (0.03 = 3%), in then out; 0 = still
+    "fill": "crop",         # "crop": images fill the screen; "blur": whole image on blurred bands
+    "fade_out": 1.2,        # seconds the ending fades to black (picture and sound)
+    "fps": 30,
+    "audio_lufs": -14,
+    "push_ahead_days": 5,
+    "min_lead_minutes": 20,
+    "low_stock_days": 2,
+}
+
+
+# ---------------------------------------------------------------- config/state
+def load_config():
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG.exists():
+        cfg.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+    return cfg
+
+
+def load_state():
+    if STATE.exists():
+        return json.loads(STATE.read_text(encoding="utf-8"))
+    return {"used_hooks": [], "used_captions": []}
+
+
+def save_state(state):
+    STATE.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def read_lines(path):
+    if not path.exists():
+        return []
+    return [l.strip() for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def pick_fresh(pool, used):
+    """Random item from pool, avoiding the most recent half of what was used."""
+    if not pool:
+        return ""
+    recent = set(used[-max(1, len(pool) // 2):])
+    choices = [p for p in pool if p not in recent] or pool
+    item = random.choice(choices)
+    used.append(item)
+    del used[:-200]
+    return item
+
+
+def read_override(folder, name):
+    """None = no override file; "" = file exists but empty (means: no text)."""
+    if folder is None:
+        return None
+    p = folder / name
+    return p.read_text(encoding="utf-8").strip() if p.exists() else None
+
+
+# ---------------------------------------------------------------- imaging
+def fit_9x16(img, fill="crop"):
+    """fill "crop": zoom the image until it fills the whole 9:16 screen (edges are cut off).
+    fill "blur": show all of it, with a blurred copy behind it in the empty bands."""
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    ratio = img.width / img.height
+    if fill == "crop" or 0.48 <= ratio <= 0.70:  # 9:16 up to 2:3 always fills
+        return ImageOps.fit(img, (W, H), Image.LANCZOS)
+    bg = ImageOps.fit(img, (W, H), Image.LANCZOS).filter(ImageFilter.GaussianBlur(45))
+    bg = Image.blend(bg, Image.new("RGB", (W, H)), 0.45)
+    fg = ImageOps.contain(img, (W, H), Image.LANCZOS)
+    bg.paste(fg, ((W - fg.width) // 2, (H - fg.height) // 2))
+    return bg
+
+
+def film_grade(img, strength):
+    if strength <= 0:
+        return img
+    arr = np.asarray(img).astype(np.float32)
+    yy, xx = np.ogrid[:H, :W]
+    d = np.sqrt(((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / np.sqrt(2)
+    vignette = 1 - 0.35 * strength * np.clip((d - 0.35) / 0.65, 0, 1) ** 1.5
+    arr *= vignette[..., None]
+    arr += np.random.normal(0, 7 * strength, (H, W, 1))
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+
+
+# Character pairs drawn closer than the font sets them, in em. TikTok Sans has no kerning
+# for ">>", so the two chevrons read as "> >" without this.
+TIGHT_PAIRS = {">>": 0.10}
+
+
+def _segments(line):
+    """[(text, em shift before it)]: the line split wherever a tight pair meets."""
+    out, start, shift = [], 0, 0.0
+    for i in range(1, len(line)):
+        tight = TIGHT_PAIRS.get(line[i - 1:i + 1])
+        if tight:
+            out.append((line[start:i], shift))
+            start, shift = i, -tight
+    out.append((line[start:], shift))
+    return out
+
+
+def line_length(draw, line, font):
+    return sum(draw.textlength(t, font=font) + shift * font.size for t, shift in _segments(line))
+
+
+def draw_line(draw, xy, line, font, **kw):
+    x, y = xy
+    for t, shift in _segments(line):
+        x += shift * font.size
+        draw.text((x, y), t, font=font, **kw)
+        x += draw.textlength(t, font=font)
+
+
+def _greedy_wrap(draw, words, font, max_w, stroke):
+    lines, cur = [], ""
+    for w in words:
+        trial = f"{cur} {w}".strip()
+        if line_length(draw, trial, font) + 2 * stroke <= max_w or not cur:
+            cur = trial
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def wrap_text(draw, text, font, max_w, stroke):
+    """Fewest lines that fit, balanced in width, and a trailing ">>" (or any lone
+    punctuation) never ends up alone on a line."""
+    words = []
+    for w in text.split():
+        if words and not any(c.isalnum() for c in w):
+            words[-1] += " " + w
+        else:
+            words.append(w)
+    lines = _greedy_wrap(draw, words, font, max_w, stroke)
+    if len(lines) < 2:
+        return lines
+    lo, hi = 1, max_w  # narrowest width that still gives the same number of lines
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if len(_greedy_wrap(draw, words, font, mid, stroke)) <= len(lines):
+            hi = mid
+        else:
+            lo = mid + 1
+    return _greedy_wrap(draw, words, font, lo, stroke)
+
+
+def load_font(cfg, size):
+    path = Path(cfg["font"])
+    if not path.is_absolute():
+        path = ROOT / path
+    font = ImageFont.truetype(str(path), size)
+    weight = cfg.get("font_weight")
+    if weight:
+        try:
+            font.set_variation_by_name(weight)
+        except (OSError, ValueError):
+            pass  # static font, or no such named style: use it as it is
+    return font
+
+
+def text_layer(text, cfg, y_frac, size, layer=None):
+    """White text with a thin outline and soft shadow (TikTok's in-app look), centred on y_frac."""
+    layer = layer or Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    if not text:
+        return layer
+    draw = ImageDraw.Draw(layer)
+    max_w = W - 2 * cfg["hook_margin"]
+    while True:
+        font = load_font(cfg, size)
+        stroke = max(1, round(size * cfg["text_stroke"]))
+        lines = wrap_text(draw, text, font, max_w, stroke)
+        if len(lines) <= 3 or size <= 36:
+            break
+        size -= 6
+    line_h = int(size * 1.22)
+    top = int(H * y_frac) - (line_h * len(lines)) // 2
+    placed = []
+    for i, line in enumerate(lines):
+        placed.append(((W - line_length(draw, line, font)) / 2, top + i * line_h, line))
+
+    if cfg["text_shadow"] > 0:
+        shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(shadow)
+        alpha = int(255 * cfg["text_shadow"])
+        off = max(2, size // 20)
+        for x, y, line in placed:
+            draw_line(sd, (x + off, y + off), line, font, fill=(0, 0, 0, alpha),
+                      stroke_width=stroke, stroke_fill=(0, 0, 0, alpha))
+        layer = Image.alpha_composite(layer, shadow.filter(ImageFilter.GaussianBlur(max(3, size // 12))))
+        draw = ImageDraw.Draw(layer)
+
+    for x, y, line in placed:
+        draw_line(draw, (x, y), line, font, fill="white", stroke_width=stroke, stroke_fill="black")
+    return layer
+
+
+def hook_layer(text, cfg):
+    return text_layer(text, cfg, cfg["hook_y"], cfg["hook_font_size"])
+
+
+def build_slideshow(sources, out_dir, hook, cfg, labels=None):
+    """labels: optional per-slide text (day-in-the-life times, numbered names...)."""
+    files = []
+    labels = labels or []
+    for i, src in enumerate(sources[:MAX_SLIDES], 1):
+        with Image.open(src) as im:
+            slide = film_grade(fit_9x16(im, cfg["fill"]), cfg["film_grade"])
+        label = labels[i - 1].strip() if i <= len(labels) else ""
+        if (i == 1 and hook) or label:
+            layer = hook_layer(hook, cfg) if i == 1 and hook else None
+            layer = text_layer(label, cfg, cfg["label_y"], cfg["label_font_size"], layer)
+            slide = Image.alpha_composite(slide.convert("RGBA"), layer).convert("RGB")
+        name = f"{i:02d}.jpg"
+        slide.save(out_dir / name, "JPEG", quality=cfg["jpeg_quality"], optimize=True)
+        files.append(name)
+    return files
+
+
+def probe_duration(src):
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(src)],
+        capture_output=True, text=True,
+    )
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return None
+
+
+def has_audio(src):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                        "-of", "csv=p=0", str(src)], capture_output=True, text=True)
+    return bool(r.stdout.strip())
+
+
+def build_video(src, out_dir, hook, cfg, sound=None):
+    """sound: an audio file to use as the soundtrack (replaces the clip's own audio)."""
+    dur = probe_duration(src)
+    if dur is None:
+        raise RuntimeError("ffprobe could not read the clip")
+    if dur < 3 or dur > 600:
+        raise RuntimeError(f"clip is {dur:.1f}s; TikTok needs 3-600s")
+    g = cfg["film_grade"]
+    if cfg["fill"] == "crop":
+        fc = "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1"
+    else:
+        fc = (
+            "[0:v]split[a][b];"
+            "[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+            "boxblur=40:2,eq=brightness=-0.12[bg];"
+            "[b]scale=1080:1920:force_original_aspect_ratio=decrease[fg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30,setsar=1"
+        )
+    if g > 0:
+        fc += f",vignette=angle=PI/{max(4, int(8 - 3 * g))},noise=alls={max(1, int(8 * g))}:allf=t"
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src)]
+    if hook:
+        hook_png = out_dir / "_hook.png"
+        hook_layer(hook, cfg).save(hook_png)
+        cmd += ["-i", str(hook_png)]
+        fc += "[base];[base][1:v]overlay=0:0,format=yuv420p[v]"
+    else:
+        fc += ",format=yuv420p[v]"
+    audio_map = ["-map", "0:a?"]
+    if sound:
+        idx = 2 if hook else 1
+        cmd += ["-stream_loop", "-1", "-i", str(sound)]
+        fc += f";[{idx}:a]{audio_filter(cfg, dur)}[aout]"
+        audio_map = ["-map", "[aout]", "-t", f"{dur:.3f}"]
+    cmd += [
+        "-filter_complex", fc, "-map", "[v]", *audio_map,
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-movflags", "+faststart",
+        str(out_dir / "video.mp4"),
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if hook:
+        (out_dir / "_hook.png").unlink(missing_ok=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip()[-600:])
+    return ["video.mp4"]
+
+
+# ---------------------------------------------------------------- sounds and slideshow videos
+AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"}
+_BEATS = {}
+
+
+def sound_pool(cfg):
+    d = ROOT / cfg["sounds_dir"]
+    return sorted(f for f in d.iterdir() if f.suffix.lower() in AUDIO_EXT) if d.exists() else []
+
+
+def sound_path(cfg, name):
+    return ROOT / cfg["sounds_dir"] / name
+
+
+def sound_for(folder, state, cfg):
+    """sound.txt in an inbox subfolder names a file in sounds/; otherwise rotate through them."""
+    pool = [f.name for f in sound_pool(cfg)]
+    override = read_override(folder, "sound.txt")
+    if override:
+        if override not in pool:
+            raise RuntimeError(f"sound.txt names {override}, which is not in {cfg['sounds_dir']}/")
+        return override
+    if not pool:
+        return None
+    used = state.setdefault("used_sounds", [])
+    recent = used[-(len(pool) - 1):] if len(pool) > 1 else []  # never the same sound twice running
+    name = random.choice([n for n in pool if n not in recent] or pool)
+    used.append(name)
+    del used[:-200]
+    return name
+
+
+def audio_filter(cfg, length):
+    """Even loudness across sounds (TikTok plays at about -14 LUFS) and a fade-out at the end."""
+    fade = min(cfg["fade_out"], length / 4) or 0.05
+    return (f"loudnorm=I={cfg['audio_lufs']}:TP=-1.5:LRA=11,aresample=44100,"
+            f"afade=t=out:st={max(0, length - fade):.3f}:d={fade:.3f}")
+
+
+def beat_info(path):
+    """(bpm, first beat in s, duration in s), found with spectral flux + autocorrelation."""
+    key = str(path)
+    if key in _BEATS:
+        return _BEATS[key]
+    sr, hop, nfft = 22050, 512, 2048
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", key, "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    y = np.frombuffer(raw, dtype=np.float32)
+    n = 1 + max(0, (len(y) - nfft) // hop)
+    frames = np.lib.stride_tricks.as_strided(y, (n, nfft), (y.strides[0] * hop, y.strides[0]))
+    mag = np.log1p(10 * np.abs(np.fft.rfft(frames * np.hanning(nfft).astype(np.float32), axis=1)))
+    env = np.concatenate([[0], np.maximum(0, np.diff(mag, axis=0)).sum(axis=1)])
+    env = np.maximum(env - np.convolve(env, np.ones(16) / 16, mode="same"), 0)
+    fps = sr / hop
+    ac = np.correlate(env, env, mode="full")[len(env) - 1:]
+    lags = np.arange(len(ac))
+    bpm = 60 * fps / np.maximum(lags, 1)
+    ok = (bpm >= 60) & (bpm <= 180)
+    weight = np.exp(-0.5 * (np.log2(bpm / 110) / 0.9) ** 2)
+    lag = int(lags[ok][np.argmax((ac * weight)[ok])])
+    phase = max(range(lag), key=lambda o: env[o::lag].sum())
+    _BEATS[key] = (60 * fps / lag, phase / fps, len(y) / sr)
+    return _BEATS[key]
+
+
+def slide_times(n, sound, cfg):
+    """End time of each slide: cuts land on the beat, about slide_seconds apart; the hook
+    slide stays up at least hook_seconds."""
+    if not sound:
+        step = cfg["slide_seconds"]
+        ends = [cfg["hook_seconds"] + step * i for i in range(n)]
+        return [max(e, cfg["hook_seconds"]) for e in ends]
+    bpm, first, _ = beat_info(sound)
+    beat = 60 / bpm
+    k = max(1, round(cfg["slide_seconds"] / beat))
+    t = first + k * beat
+    while t < cfg["hook_seconds"]:
+        t += k * beat
+    return [t + k * beat * i for i in range(n)]
+
+
+def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
+    """A slideshow as a video: slow zoom on each image, cuts on the beat, the hook on the
+    first image only, and the sound as the soundtrack."""
+    fps = cfg["fps"]
+    sources = sources[:MAX_SLIDES]
+    ends = slide_times(len(sources), sound, cfg)
+    fade = cfg["fade_out"]
+    ends[-1] += fade  # the last image gets its full time, then fades out
+    total = ends[-1]
+    if total < 3:
+        raise RuntimeError("slideshow video would be under TikTok's 3 s minimum")
+    out = out_dir / "video.mp4"
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
+    if sound:
+        cmd += ["-stream_loop", "-1", "-i", str(sound), "-filter_complex", f"[1:a]{audio_filter(cfg, total)}[a]",
+                "-map", "0:v", "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "44100"]
+    if fade > 0:
+        cmd += ["-vf", f"fade=t=out:st={total - fade:.3f}:d={fade:.3f}"]
+    cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-t", f"{total:.3f}", "-movflags", "+faststart", str(out)]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    hook_rgba = hook_layer(hook, cfg) if hook else None
+    if hook_rgba is not None:  # only the text's own box gets pasted on each frame
+        box = hook_rgba.getbbox()
+        hook_rgba, hook_at = (hook_rgba.crop(box), box[:2]) if box else (None, None)
+    zoom = cfg["slide_zoom"]
+    start_f = 0
+    try:
+        for i, (src, end) in enumerate(zip(sources, ends)):
+            with Image.open(src) as im:
+                base = film_grade(fit_9x16(im, cfg["fill"]), cfg["film_grade"])
+            end_f = round(end * fps)
+            count = max(1, end_f - start_f)
+            for f in range(count):
+                prog = f / count
+                z = 1 + zoom * (prog if i % 2 == 0 else 1 - prog)  # in, out, in, ...
+                w, h = W / z, H / z
+                x0, y0 = (W - w) / 2, (H - h) / 2
+                frame = base.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + w, y0 + h))
+                if i == 0 and hook_rgba is not None:
+                    frame.paste(hook_rgba, hook_at, hook_rgba)
+                proc.stdin.write(frame.tobytes())
+            start_f = end_f
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass
+    err = proc.stderr.read().decode(errors="replace")
+    if proc.wait() != 0:
+        raise RuntimeError(err.strip()[-600:] or "ffmpeg failed")
+    return ["video.mp4"]
+
+
+# ---------------------------------------------------------------- queue
+def slug(text):
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return (s or "post")[:30]
+
+
+def posts_in(folder):
+    posts = []
+    for d in sorted(folder.glob("*/post.json")):
+        p = json.loads(d.read_text(encoding="utf-8"))
+        p["_dir"] = d.parent
+        posts.append(p)
+    return sorted(posts, key=lambda p: p["scheduled"])
+
+
+def queued_posts():
+    return posts_in(QUEUE)
+
+
+def write_post(p):
+    data = {k: v for k, v in p.items() if not k.startswith("_")}
+    (p["_dir"] / "post.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def move_post(p, dest_root):
+    dest_root.mkdir(exist_ok=True)
+    dest = dest_root / p["_dir"].name
+    shutil.move(str(p["_dir"]), str(dest))
+    p["_dir"] = dest
+
+
+def slot_generator(cfg, after=None, skip=()):
+    """Yield free posting slots after every post already queued or scheduled."""
+    times = sorted(time.fromisoformat(t) for t in cfg["post_times"])
+    taken = [datetime.fromisoformat(p["scheduled"]) for p in posts_in(QUEUE) + posts_in(SCHEDULED)
+             if p["id"] not in skip]
+    latest = max([after or datetime.now()] + taken)
+    day = latest.date()
+    while True:
+        for t in times:
+            dt = datetime.combine(day, t)
+            if dt > latest:
+                latest = dt
+                yield dt
+        day += timedelta(days=1)
+
+
+def collect_jobs(cfg, take_all):
+    """Each job: (kind, sources, name, folder_for_overrides, move_unit)."""
+    jobs = []
+    INBOX.mkdir(exist_ok=True)
+    for d in sorted(p for p in INBOX.iterdir() if p.is_dir() and not p.name.startswith("_")):
+        files = sorted(f for f in d.iterdir() if f.is_file())
+        imgs = [f for f in files if f.suffix.lower() in IMG_EXT]
+        vids = [f for f in files if f.suffix.lower() in VID_EXT]
+        for v in vids:
+            jobs.append(("video", [v], f"{d.name}-{v.stem}" if len(vids) > 1 else d.name, d, d))
+        if imgs:
+            jobs.append(("slideshow", imgs, d.name, d, d))
+    loose = sorted(f for f in INBOX.iterdir() if f.is_file())
+    for v in (f for f in loose if f.suffix.lower() in VID_EXT):
+        jobs.append(("video", [v], v.stem, None, [v]))
+    imgs = [f for f in loose if f.suffix.lower() in IMG_EXT]
+    n = max(1, min(cfg["slides_per_post"], MAX_SLIDES))
+    for i in range(0, len(imgs), n):
+        chunk = imgs[i:i + n]
+        if len(chunk) < cfg["min_slides"] and not take_all:
+            print(f"  leaving {len(chunk)} loose image(s) in inbox until there are {cfg['min_slides']}"
+                  " (or run build --all)")
+            break
+        jobs.append(("slideshow", chunk, chunk[0].stem, None, chunk))
+    return jobs
+
+
+def caption_for(folder, state, cfg):
+    override = read_override(folder, "caption.txt")
+    text = override if override is not None else pick_fresh(read_lines(CAPTIONS), state["used_captions"])
+    tags = list(cfg["always_hashtags"])
+    extra = [t for t in cfg["extra_hashtags"] if t not in tags]
+    tags += random.sample(extra, min(cfg["extra_hashtags_per_post"], len(extra)))
+    return text, tags
+
+
+def hook_for(folder, kind, state, cfg):
+    override = read_override(folder, "hook.txt")
+    if override is not None:
+        return override
+    enabled = cfg["hook_on_cover"] if kind == "slideshow" else cfg["hook_on_video"]
+    return pick_fresh(read_lines(HOOKS), state["used_hooks"]) if enabled else ""
+
+
+def labels_for(folder):
+    """labels.txt in an inbox subfolder: one line of on-image text per slide (blank = none)."""
+    text = read_override(folder, "labels.txt")
+    return text.splitlines() if text else []
+
+
+def music_for(folder):
+    """music.txt in an inbox subfolder: '<TikTok clip id> | <track name>'. None = TikTok picks."""
+    text = read_override(folder, "music.txt")
+    if not text:
+        return None
+    clip_id, _, name = text.partition("|")
+    return {"id": clip_id.strip(), "name": name.strip()}
+
+
+def move_sources(unit, post_id):
+    USED.mkdir(parents=True, exist_ok=True)
+    if isinstance(unit, Path):  # a whole subfolder
+        dest = USED / unit.name
+        if dest.exists():
+            dest = USED / f"{unit.name}_{post_id}"
+        shutil.move(str(unit), str(dest))
+    else:
+        dest = USED / post_id
+        dest.mkdir(exist_ok=True)
+        for f in unit:
+            shutil.move(str(f), str(dest / f.name))
+
+
+def cmd_build(args):
+    cfg, state = load_config(), load_state()
+    QUEUE.mkdir(exist_ok=True)
+    jobs = collect_jobs(cfg, args.all)
+    if not jobs:
+        print("Inbox is empty. Drop images or clips into:", INBOX)
+        return
+    slots = slot_generator(cfg)
+    folder_results = {}
+    made = 0
+    free_slot = None  # a slot left unused by a failed post gets reused
+    for kind, sources, name, folder, unit in jobs:
+        when = free_slot or next(slots)
+        free_slot = None
+        post_id = f"{when:%Y-%m-%d_%H%M}_{slug(name)}"
+        if args.dry_run:
+            print(f"  [dry run] {post_id}: {kind}, {len(sources)} file(s)")
+            continue
+        out = QUEUE / post_id
+        out.mkdir(parents=True, exist_ok=True)
+        hook = hook_for(folder, kind, state, cfg)
+        sound, ptype = None, kind
+        try:
+            if kind == "slideshow" and cfg["slideshow_format"] == "video":
+                sound = sound_for(folder, state, cfg)
+                files = build_slideshow_video(sources, out, hook, cfg, sound and sound_path(cfg, sound))
+                ptype = "video"
+            elif kind == "slideshow":
+                files = build_slideshow(sources, out, hook, cfg, labels_for(folder))
+            else:
+                if not has_audio(sources[0]):
+                    sound = sound_for(folder, state, cfg)
+                files = build_video(sources[0], out, hook, cfg, sound and sound_path(cfg, sound))
+        except Exception as e:  # keep going with the other posts
+            shutil.rmtree(out, ignore_errors=True)
+            free_slot = when
+            print(f"  FAILED {name}: {e}")
+            if isinstance(unit, Path):
+                folder_results[unit] = False
+            continue
+        caption, tags = caption_for(folder, state, cfg)
+        post = {
+            "id": post_id, "type": ptype, "format": kind, "scheduled": when.isoformat(timespec="minutes"),
+            "hook": hook, "caption": caption, "hashtags": tags, "files": files,
+            "music": None if sound else music_for(folder),  # a baked-in sound replaces TikTok music
+            "sound": sound,
+            "sources": [s.name for s in sources], "created": datetime.now().isoformat(timespec="seconds"),
+        }
+        (out / "post.json").write_text(json.dumps(post, indent=2, ensure_ascii=False), encoding="utf-8")
+        (out / "caption.txt").write_text(f"{caption}\n\n{' '.join(tags)}".strip() + "\n", encoding="utf-8")
+        save_state(state)
+        made += 1
+        music = sound or (post["music"]["name"] if post["music"] else "TikTok picks")
+        print(f"  + {post_id}  ({kind}, {len(files)} file(s))  hook: {hook or '-'}  music: {music}")
+        if isinstance(unit, Path):
+            folder_results.setdefault(unit, True)
+        else:
+            move_sources(unit, post_id)
+    for folder, ok in folder_results.items():
+        if ok:
+            move_sources(folder, folder.name)
+        else:
+            print(f"  left {folder.name} in inbox because a post from it failed")
+    if not args.dry_run:
+        print(f"\n{made} post(s) queued. `python fable.py push` schedules them on TikTok.")
+
+
+def find_source(name):
+    """A queued post's original file, now in inbox/_used/<folder>/."""
+    return next(USED.rglob(name), None) if USED.exists() else None
+
+
+def cmd_restyle(args):
+    """Re-render queued posts with the current text/font/grade settings. Keeps each post's
+    schedule, hook, caption and music. Posts already pushed to TikTok are not touched."""
+    cfg, state = load_config(), load_state()
+    posts = [p for p in posts_in(QUEUE) if not args.ids or any(i in p["id"] for i in args.ids)]
+    if not posts:
+        print("No queued posts to restyle.")
+        return
+    redone = 0
+    for p in posts:
+        sources = [find_source(n) for n in p["sources"]]
+        if not all(sources):
+            missing = [n for n, s in zip(p["sources"], sources) if not s]
+            print(f"  SKIP {p['id']}: source not found in inbox/_used: {missing[0]}")
+            continue
+        out = p["_dir"]
+        with tempfile.TemporaryDirectory(dir=QUEUE) as tmp:
+            tmp = Path(tmp)
+            kind = p.get("format") or p["type"]  # what the sources are: slideshow images or a clip
+            sound = p.get("sound")
+            if args.sound:
+                sound = args.sound
+            try:
+                if sound and not sound_path(cfg, sound).exists():
+                    raise RuntimeError(f"{sound} is not in {cfg['sounds_dir']}/")
+                if kind == "slideshow" and cfg["slideshow_format"] == "video":
+                    sound = sound or sound_for(None, state, cfg)
+                    files = build_slideshow_video(sources, tmp, p["hook"], cfg, sound and sound_path(cfg, sound))
+                    ptype = "video"
+                elif kind == "slideshow":
+                    sound, ptype = None, "slideshow"
+                    files = build_slideshow(sources, tmp, p["hook"], cfg)
+                else:
+                    if not sound and not has_audio(sources[0]):
+                        sound = sound_for(None, state, cfg)
+                    files = build_video(sources[0], tmp, p["hook"], cfg, sound and sound_path(cfg, sound))
+                    ptype = "video"
+            except Exception as e:
+                print(f"  FAILED {p['id']}: {e} (old files kept)")
+                continue
+            for f in p["files"]:
+                (out / f).unlink(missing_ok=True)
+            for f in files:
+                shutil.move(str(tmp / f), str(out / f))
+        p.update(files=files, type=ptype, format=kind, sound=sound)
+        if sound:
+            p["music"] = None  # the sound is in the file; no TikTok track on top
+        p.pop("media", None)  # cached uploads are of the old files
+        p["restyled"] = datetime.now().isoformat(timespec="seconds")
+        write_post(p)
+        save_state(state)
+        redone += 1
+        print(f"  ~ {p['id']}  ({ptype}, {len(files)} file(s)){'  sound: ' + sound if sound else ''}")
+    print(f"\n{redone} post(s) re-rendered.")
+
+
+def runway(cfg):
+    """(number of upcoming posts, last scheduled datetime or None, low stock?)."""
+    upcoming = posts_in(QUEUE) + posts_in(SCHEDULED)
+    last = max((datetime.fromisoformat(p["scheduled"]) for p in upcoming), default=None)
+    low = last is None or last < datetime.now() + timedelta(days=cfg["low_stock_days"])
+    return len(upcoming), last, low
+
+
+def cmd_list(_args):
+    cfg = load_config()
+    now = datetime.now()
+    rows = [("queued", p) for p in posts_in(QUEUE)] + [("on TikTok", p) for p in posts_in(SCHEDULED)]
+    if not rows:
+        print("Nothing queued or scheduled.")
+    for state, p in sorted(rows, key=lambda r: r[1]["scheduled"]):
+        due = datetime.fromisoformat(p["scheduled"])
+        flag = "OVERDUE " if state == "queued" and due <= now else ""
+        print(f"{due:%a %d %b %H:%M}  {state:<9}  {p['type']:<9} {len(p['files']):>2}  {p['id']}  {flag}")
+    n, last, low = runway(cfg)
+    if last:
+        print(f"\n{n} upcoming post(s); content lasts until {last:%a %d %b %H:%M}.")
+    if low:
+        print(f"LOW STOCK: less than {cfg['low_stock_days']} day(s) of posts left. Add files to inbox/.")
+
+
+# ---------------------------------------------------------------- posting services
+class PostError(Exception):
+    def __init__(self, message, fatal=False):
+        super().__init__(message)
+        self.fatal = fatal  # stop pushing the rest (bad key, wrong plan, ...)
+
+
+def env_value(name):
+    value = os.environ.get(name, "").strip()
+    if not value and ENV.exists():
+        for line in ENV.read_text(encoding="utf-8").splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == name:
+                value = v.strip().strip('"').strip("'")
+    return value
+
+
+def post_text(p, cfg):
+    """(caption, hashtag string). Slideshows can't carry TikTok's AI label via API, so every
+    post gets the ai_hashtag as a visible disclosure (videos also get the official label)."""
+    tags = list(p["hashtags"])
+    if cfg["is_aigc"] and cfg.get("ai_hashtag") and cfg["ai_hashtag"] not in tags:
+        tags.append(cfg["ai_hashtag"])
+    return p["caption"].strip(), " ".join(tags)
+
+
+def photo_title_desc(caption, tags):
+    """TikTok photo posts: title max 90 chars, description max 4000."""
+    if len(caption) <= 90:
+        return caption, tags
+    return caption[:87].rstrip() + "...", f"{caption}\n\n{tags}"
+
+
+def scheduled_utc(p):
+    return datetime.fromisoformat(p["scheduled"]).astimezone(timezone.utc)  # naive = local time
+
+
+class Zernio:
+    """Zernio API v1 (https://docs.zernio.com). Free for the first 2 connected accounts."""
+    name = "zernio"
+    key_name = "ZERNIO_API_KEY"
+
+    def __init__(self, cfg, key):
+        import requests
+        self.http = requests
+        self.cfg, self.key = cfg, key
+        self.base = cfg["zernio_base"].rstrip("/")
+        self._account = cfg.get("zernio_account_id") or None
+
+    def _call(self, method, path, **kw):
+        headers = {"Authorization": f"Bearer {self.key}", **kw.pop("headers", {})}
+        for attempt in range(4):
+            r = self.http.request(method, self.base + path, headers=headers, timeout=120, **kw)
+            if r.status_code != 429 or attempt == 3:
+                return r
+            wait = min(int(r.headers.get("Retry-After", "10") or 10), 60)
+            print(f"  rate limited, waiting {wait}s")
+            import time as _t
+            _t.sleep(wait)
+
+    @staticmethod
+    def _error(r):
+        try:
+            body = r.json()
+        except ValueError:
+            return f"HTTP {r.status_code} {r.text[:300]}"
+        err, code = body.get("error"), body.get("code") or ""
+        if isinstance(err, dict):
+            code = err.get("code") or code
+            err = err.get("message")
+        return " ".join(x for x in (f"HTTP {r.status_code}", code, str(err or body.get("message") or body)) if x)
+
+    def setup_problem(self):
+        return None
+
+    def tiktok_accounts(self):
+        r = self._call("GET", "/accounts", params={"platform": "tiktok"})
+        if r.status_code in (401, 403):
+            raise PostError(f"Zernio rejected the API key: {self._error(r)}", fatal=True)
+        if not r.ok:
+            raise PostError(f"could not list Zernio accounts: {self._error(r)}", fatal=True)
+        return [a for a in r.json().get("accounts", []) if a.get("platform") == "tiktok"]
+
+    def creator_info(self, media_type):
+        r = self._call("GET", f"/accounts/{self.account_id()}/tiktok/creator-info", params={"mediaType": media_type})
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            return r.status_code, {"raw": r.text[:300]}
+
+    def account_id(self):
+        if self._account:
+            return self._account
+        accounts = [a for a in self.tiktok_accounts() if a.get("isActive", True)]
+        if not accounts:
+            raise PostError("no connected TikTok account in Zernio; connect one in the Zernio dashboard", fatal=True)
+        if len(accounts) > 1:
+            names = ", ".join(f"{a.get('username')} = {a.get('_id')}" for a in accounts)
+            raise PostError(f'several TikTok accounts in Zernio; set "zernio_account_id" in config.json ({names})',
+                            fatal=True)
+        self._account = accounts[0]["_id"]
+        return self._account
+
+    def body(self, p, media_urls, account):
+        cfg = self.cfg
+        caption, tags = post_text(p, cfg)
+        tiktok = {
+            "privacy_level": cfg["privacy_level"],
+            "allow_comment": True,
+            "content_preview_confirmed": True,
+            "express_consent_given": True,
+        }
+        music = p.get("music")
+        if p["type"] == "slideshow":
+            content, desc = photo_title_desc(caption, tags)
+            tiktok.update(media_type="photo", photo_cover_index=0, description=desc,
+                          auto_add_music=bool(cfg["auto_add_music"]) and not music)
+            items = [{"type": "image", "url": u} for u in media_urls]
+        else:
+            content = f"{caption}\n\n{tags}".strip()
+            tiktok.update(allow_duet=True, allow_stitch=True, video_made_with_ai=bool(cfg["is_aigc"]))
+            items = [{"type": "video", "url": media_urls[0]}]
+        if music:  # a TikTok Commercial Music Library clip id (Business-app connections)
+            tiktok["musicSoundInfo"] = {"musicSoundId": music["id"]}
+            if p["type"] == "video":
+                tiktok["musicSoundInfo"]["musicSoundVolume"] = cfg["music_volume"]
+        body = {
+            "content": content,
+            "mediaItems": items,
+            "platforms": [{"platform": "tiktok", "accountId": account}],
+            "tiktokSettings": tiktok,
+        }
+        if p.get("publish_now"):
+            body["publishNow"] = True
+        else:
+            body["scheduledFor"] = scheduled_utc(p).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return body
+
+    def describe(self, p):
+        files = [p["_dir"] / f for f in p["files"]]
+        body = self.body(p, [f"<upload of {f.name}>" for f in files], self._account or "<your TikTok account>")
+        return f"POST {self.base}/posts", json.dumps(body, indent=2, ensure_ascii=False)
+
+    def upload(self, path, mime):
+        r = self._call("POST", "/media/presign", json={"filename": path.name, "contentType": mime})
+        if not r.ok:
+            raise PostError(f"media upload refused: {self._error(r)}", fatal=r.status_code in (401, 402, 403))
+        info = r.json()
+        with open(path, "rb") as fh:  # the presigned URL takes no Authorization header
+            put = self.http.put(info["uploadUrl"], data=fh, headers={"Content-Type": mime}, timeout=900)
+        if not put.ok:
+            raise PostError(f"uploading {path.name} failed: HTTP {put.status_code}")
+        return info["publicUrl"]
+
+    def media_urls(self, p):
+        """Upload a post's files once and reuse the URLs on retries (Zernio keeps uploads 7 days)."""
+        cached = p.get("media") or {}
+        fresh = cached.get("uploaded") and \
+            datetime.fromisoformat(cached["uploaded"]) > datetime.now() - timedelta(days=6)
+        if cached.get("service") == self.name and cached.get("urls") and fresh:
+            return cached["urls"]
+        mime = "image/jpeg" if p["type"] == "slideshow" else "video/mp4"
+        urls = [self.upload(p["_dir"] / f, mime) for f in p["files"]]
+        p["media"] = {"service": self.name, "urls": urls, "uploaded": datetime.now().isoformat(timespec="seconds")}
+        write_post(p)
+        return urls
+
+    def schedule(self, p):
+        account = self.account_id()
+        body = self.body(p, self.media_urls(p), account)
+        # Same key + same body = safe retry. The slot is in the key because moving it changes the body.
+        r = self._call("POST", "/posts", json=body, headers={"Idempotency-Key": f"{p['id']}@{p['scheduled']}"})
+        if r.status_code == 409:  # Zernio already has this exact post
+            try:
+                existing = (r.json().get("details") or {}).get("existingPostId")
+            except ValueError:
+                existing = None
+            if existing:
+                return {"service": self.name, "post_id": existing, "status": "already on Zernio"}
+        if not r.ok:
+            raise PostError(self._error(r), fatal=r.status_code in (401, 402, 403))
+        post = r.json().get("post", {})
+        return {"service": self.name, "post_id": post.get("_id"), "status": post.get("status")}
+
+    def validate(self, p):
+        """Ask Zernio whether this post would publish. dryRun: nothing is saved or posted."""
+        body = dict(self.body(p, self.media_urls(p), self.account_id()), dryRun=True)
+        r = self._call("POST", "/posts", json=body)
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            return r.status_code, {"raw": r.text[:500]}
+
+    def status(self, p):
+        """("posted", url, note) | ("failed", reason, None) | ("waiting", status, None)."""
+        r = self._call("GET", f"/posts/{p['upload']['post_id']}")
+        if r.status_code == 404:
+            return "failed", "post no longer exists on Zernio", None
+        if not r.ok:
+            return "waiting", self._error(r), None
+        post = r.json().get("post", {})
+        leg = next((x for x in post.get("platforms", []) if x.get("platform") == "tiktok"), {})
+        state = leg.get("status") or post.get("status")
+        if state == "published" or post.get("status") == "published":
+            return "posted", leg.get("platformPostUrl"), None
+        if state in ("failed", "cancelled") or post.get("status") in ("failed", "cancelled"):
+            return "failed", leg.get("errorMessage") or post.get("status"), None
+        return "waiting", f"{state}: {leg.get('errorMessage') or ''}".strip(": "), None
+
+
+class UploadPost:
+    """Upload-Post (https://docs.upload-post.com). TikTok needs a paid plan."""
+    name = "uploadpost"
+    key_name = "UPLOADPOST_API_KEY"
+
+    def __init__(self, cfg, key):
+        import requests
+        self.http = requests
+        self.cfg, self.key = cfg, key
+        self.base = cfg["uploadpost_base"].rstrip("/")
+
+    def setup_problem(self):
+        if not self.cfg["uploadpost_user"]:
+            return 'Set "uploadpost_user" in config.json to your Upload-Post profile name.'
+        return None
+
+    def request(self, p):
+        cfg = self.cfg
+        caption, tags = post_text(p, cfg)
+        data = [
+            ("user", cfg["uploadpost_user"]),
+            ("platform[]", "tiktok"),
+            ("privacy_level", cfg["privacy_level"]),
+            ("external_id", p["id"]),
+        ]
+        if not p.get("publish_now"):  # without a date Upload-Post publishes at once
+            data.append(("scheduled_date", scheduled_utc(p).strftime("%Y-%m-%dT%H:%M:%SZ")))
+        if p.get("music"):
+            data.append(("tiktok_music_id", p["music"]["id"]))
+        if p["type"] == "slideshow":
+            title, desc = photo_title_desc(caption, tags)
+            data += [
+                ("title", title), ("tiktok_title", title), ("tiktok_description", desc),
+                ("auto_add_music", str(bool(cfg["auto_add_music"]) and not p.get("music")).lower()),
+                ("photo_cover_index", "0"),
+            ]
+            files = [("photos[]", p["_dir"] / f, "image/jpeg") for f in p["files"]]
+            return self.base + "/api/upload_photos", data, files
+        data += [("title", f"{caption}\n\n{tags}".strip()), ("is_aigc", str(bool(cfg["is_aigc"])).lower())]
+        return self.base + "/api/upload", data, [("video", p["_dir"] / p["files"][0], "video/mp4")]
+
+    def describe(self, p):
+        url, data, files = self.request(p)
+        lines = [f"{k} = {v!r}" for k, v in data] + [f"{f} = <file {path.name}>" for f, path, _ in files]
+        return f"POST {url}", "\n".join(lines)
+
+    def schedule(self, p):
+        url, data, files = self.request(p)
+        handles = [(field, (path.name, open(path, "rb"), mime)) for field, path, mime in files]
+        try:
+            r = self.http.post(url, data=data, files=handles, timeout=900,
+                               headers={"Authorization": f"Apikey {self.key}", "Idempotency-Key": p["id"]})
+        finally:
+            for _, (_, fh, _) in handles:
+                fh.close()
+        try:
+            body = r.json()
+        except ValueError:
+            body = {"raw": r.text[:500]}
+        if not (r.ok and body.get("success", True)):
+            msg = body.get("message") or body.get("error") or body
+            raise PostError(f"HTTP {r.status_code} {body.get('error_code', '')} {msg}",
+                            fatal=r.status_code in (401, 403))
+        return {"service": self.name, "job_id": body.get("job_id"), "request_id": body.get("request_id")}
+
+    def status(self, p):
+        up = p["upload"]
+        params = {"job_id": up["job_id"]} if up.get("job_id") else {"request_id": up.get("request_id")}
+        r = self.http.get(self.base + "/api/uploadposts/status", params=params,
+                          headers={"Authorization": f"Apikey {self.key}"}, timeout=60)
+        try:
+            body = r.json()
+        except ValueError:
+            return "waiting", f"HTTP {r.status_code}", None
+        status = body.get("status")
+        results = body.get("results") or []
+        if isinstance(results, dict):
+            results = [dict(v, platform=k) for k, v in results.items()]
+        leg = next((x for x in results if x.get("platform") == "tiktok"), results[0] if results else {})
+        if status == "completed" and leg.get("success"):
+            note = "TikTok put it in your drafts instead of publishing" if leg.get("fallback_to_inbox") else None
+            return "posted", leg.get("url") or leg.get("post_url"), note
+        late = datetime.fromisoformat(p["scheduled"]) < datetime.now() - timedelta(hours=2)
+        if status in ("completed", "failed") or (status == "not_found" and late):
+            return "failed", leg.get("error") or leg.get("message") or body.get("message"), None
+        return "waiting", status, None
+
+
+POSTERS = {"zernio": Zernio, "uploadpost": UploadPost}
+
+
+def get_poster(cfg, need_key=True):
+    cls = POSTERS.get(cfg["poster"])
+    if cls is None:
+        raise SystemExit(f'Unknown "poster" in config.json: {cfg["poster"]!r} (use {" or ".join(POSTERS)})')
+    key = env_value(cls.key_name)
+    if need_key and not key:
+        raise PostError(f"No API key. Put {cls.key_name}=... in {ENV}", fatal=True)
+    return cls(cfg, key)
+
+
+def reslot_overdue(posts, cfg):
+    """Posts whose slot passed (PC was off, etc.) move to the next free slots."""
+    soon = datetime.now() + timedelta(minutes=cfg["min_lead_minutes"])
+    overdue = [p for p in posts if datetime.fromisoformat(p["scheduled"]) < soon]
+    if not overdue:
+        return
+    slots = slot_generator(cfg, after=soon, skip={p["id"] for p in overdue})
+    for p in overdue:
+        old = p["scheduled"]
+        p["scheduled"] = next(slots).isoformat(timespec="minutes")
+        write_post(p)
+        print(f"  moved overdue {p['id']}: {old} -> {p['scheduled']}")
+
+
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+# Hooks that name a date go on that date: (month, day, "morning"/"night"/None).
+HOLIDAYS = {
+    "christmas eve": (12, 24, "night"),
+    "christmas morning": (12, 25, "morning"),
+    "christmas day": (12, 25, None),
+    "day after christmas": (12, 26, None),
+    "boxing day": (12, 26, None),
+    "new year's eve": (12, 31, "night"),
+    "new year's day": (1, 1, None),
+    "valentine's day": (2, 14, None),
+    "halloween": (10, 31, "night"),
+}
+
+
+def hook_day(hook):
+    """When a hook names its day: ("date", (month, day), part) for holidays, ("weekday", n, part)
+    for hooks like "a Friday night", else None. part is "morning", "night" or None."""
+    text = (hook or "").lower().replace("\u2019", "'")
+    for name, (month, day, part) in HOLIDAYS.items():
+        if re.search(rf"\b{re.escape(name)}\b", text):
+            return "date", (month, day), part
+    day = next((i for i, d in enumerate(WEEKDAYS) if re.search(rf"\b{d}\b", text)), None)
+    if day is None:
+        return None
+    return "weekday", day, "night" if "night" in text else "morning" if "morning" in text else None
+
+
+def slot_fits(slot, want, used_days, holiday_days=()):
+    kind, day, part = want
+    if kind == "date":
+        if (slot.month, slot.day) != day:
+            return False
+    elif slot.weekday() != day or slot.date() in used_days or slot.date() in holiday_days:
+        return False
+    return part is None or (slot.hour >= 17) == (part == "night")
+
+
+def cmd_reschedule(_args):
+    """Give queued posts the next free slots in their current order, with no gaps. A hook that
+    names a weekday ("a Monday morning") goes on that day, one a holiday ("Christmas Eve") on
+    that date; morning/night slot if named."""
+    cfg = load_config()
+    posts = posts_in(QUEUE)
+    if not posts:
+        print("No queued posts.")
+        return 0
+    soon = datetime.now() + timedelta(minutes=cfg["min_lead_minutes"])
+    slots = slot_generator(cfg, after=soon, skip={p["id"] for p in posts})
+    plain = [p for p in posts if not hook_day(p["hook"])]
+    # holiday posts first, so a weekday post never takes their slot
+    named = sorted((p for p in posts if hook_day(p["hook"])), key=lambda p: hook_day(p["hook"])[0] != "date")
+    holiday_days = set()
+    for p in named:
+        kind, when, _ = hook_day(p["hook"])
+        if kind == "date":  # weekday posts keep off the holidays' days
+            month, day = when
+            year = soon.year + ((month, day) < (soon.month, soon.day))
+            holiday_days.add(datetime(year, month, day).date())
+    used_days = set()
+    for _ in range(10000):
+        if not (plain or named):
+            break
+        slot = next(slots)
+        pick = next((p for p in named if slot_fits(slot, hook_day(p["hook"]), used_days, holiday_days)), None)
+        if pick:
+            named.remove(pick)
+            used_days.add(slot.date())
+        elif plain:
+            pick = plain.pop(0)
+        else:
+            continue  # only named-day posts left; wait for their day
+        new = slot.isoformat(timespec="minutes")
+        if new != pick["scheduled"]:
+            pick["scheduled"] = new
+            write_post(pick)
+        print(f"  {slot:%a %d %b %H:%M}  {pick['id']}  {pick['hook']}")
+    print(f"\n{len(posts)} queued post(s) rescheduled.")
+    return 0
+
+
+def cmd_dashboard(args):
+    from dashboard import server
+    return server.run(sys.modules[__name__], port=args.port, open_browser=not args.no_open)
+
+
+def cmd_push(args):
+    """Send queued posts that are due within push_ahead_days to the posting service."""
+    cfg = load_config()
+    try:
+        poster = get_poster(cfg, need_key=not args.dry_run)
+    except PostError as e:
+        print(e)
+        return 1
+    problem = poster.setup_problem()
+    if problem and not args.dry_run:
+        print(problem)
+        return 1
+    posts = [p for p in posts_in(QUEUE) if not args.ids or any(i in p["id"] for i in args.ids)]
+    if args.now:
+        posts = [p for p in posts if args.now in p["id"]]
+        if len(posts) != 1:
+            print(f'--now needs exactly one queued post whose id contains "{args.now}"; '
+                  f"found {len(posts)}: {', '.join(p['id'] for p in posts) or '-'}")
+            return 1
+        posts[0]["publish_now"] = True
+        posts[0]["scheduled"] = datetime.now().isoformat(timespec="minutes")
+    elif not args.dry_run:
+        reslot_overdue(posts, cfg)
+        posts.sort(key=lambda p: p["scheduled"])
+    horizon = datetime.now() + timedelta(days=cfg["push_ahead_days"])
+    due = [p for p in posts if datetime.fromisoformat(p["scheduled"]) <= horizon]
+    later = len(posts) - len(due)
+    if not due:
+        print("Nothing to push." + (f" {later} post(s) wait until they are within "
+                                    f"{cfg['push_ahead_days']} days of their slot." if later else ""))
+        return 0
+    pushed = 0
+    for p in due:
+        if args.dry_run:
+            target, detail = poster.describe(p)
+            print(f"  [dry run] {p['id']} via {poster.name}: {target}")
+            print("      " + detail.replace("\n", "\n      "))
+            continue
+        try:
+            p["upload"] = dict(poster.schedule(p), sent=datetime.now().isoformat(timespec="seconds"))
+        except PostError as e:
+            print(f"  FAILED {p['id']}: {e}")
+            if e.fatal:
+                print("  Stopping: check the API key, the account connection and your plan.")
+                return 1
+            continue
+        except Exception as e:  # network trouble etc.: try again next run
+            print(f"  FAILED {p['id']}: {e}")
+            continue
+        write_post(p)
+        move_post(p, SCHEDULED)
+        pushed += 1
+        when = "now" if p.get("publish_now") else p["scheduled"].replace("T", " ")
+        print(f"  scheduled {p['id']} for {when} via {poster.name}")
+    if not args.dry_run:
+        print(f"\n{pushed} post(s) scheduled." + (f" {later} more wait in queue/ until closer to their slot."
+                                                 if later else ""))
+    return 0
+
+
+def cmd_check(_args):
+    """Verify the Zernio key and TikTok connection, then have Zernio validate the next queued
+    post without publishing it (dryRun)."""
+    cfg = load_config()
+    if cfg["poster"] != "zernio":
+        print('check works with "poster": "zernio" only.')
+        return 1
+    try:
+        z = get_poster(cfg)
+        accounts = z.tiktok_accounts()
+    except PostError as e:
+        print(e)
+        return 1
+    print("API key works.")
+    if not accounts:
+        print("No TikTok account connected yet. Connect it in the Zernio dashboard, then run check again.")
+        return 1
+    for a in accounts:
+        print(f"  TikTok @{a.get('username')}  id={a.get('_id')}  active={a.get('isActive')}"
+              f"  type={a.get('tiktokAccountType', '?')}")
+    try:
+        account = z.account_id()
+    except PostError as e:
+        print(e)
+        return 1
+    print(f"Posting to account id {account}")
+    for media_type in ("photo", "video"):
+        code, info = z.creator_info(media_type)
+        levels = info.get("privacyLevels", info) if isinstance(info, dict) else info
+        print(f"  {media_type} posts may use privacy levels: {json.dumps(levels)[:300]}")
+    if cfg["privacy_level"] not in json.dumps(z.creator_info("photo")[1]):
+        print(f'  WARNING: privacy_level "{cfg["privacy_level"]}" was not in the list above.')
+    posts = posts_in(QUEUE)
+    if not posts:
+        print("No queued post to test. Add files to inbox/, run build, then check again.")
+        return 0
+    p = posts[0]
+    print(f"\nAsking Zernio to validate {p['id']} (dry run, nothing is posted)...")
+    try:
+        code, verdict = z.validate(p)
+    except PostError as e:
+        print(f"  {e}")
+        return 1
+    print(f"  HTTP {code}")
+    print("  " + json.dumps(verdict, indent=2, ensure_ascii=False)[:3000].replace("\n", "\n  "))
+    return 0 if 200 <= code < 300 else 1
+
+
+def cmd_sync(_args):
+    cfg = load_config()
+    now = datetime.now()
+    pending = [p for p in posts_in(SCHEDULED) if datetime.fromisoformat(p["scheduled"]) <= now]
+    if not pending:
+        return 0
+    posters = {}
+    for p in pending:
+        name = p.get("upload", {}).get("service", "uploadpost")
+        try:
+            if name not in posters:
+                posters[name] = get_poster(dict(cfg, poster=name))
+            state, info, note = posters[name].status(p)
+        except Exception as e:
+            print(f"  could not check {p['id']}: {e}")
+            continue
+        p["status"] = state
+        if state == "posted":
+            p["posted"] = now.isoformat(timespec="minutes")
+            p["url"] = info
+            if note:
+                p["note"] = note
+            write_post(p)
+            move_post(p, POSTED)
+            print(f"  posted {p['id']}  {info or '(link not ready yet)'}  {note or ''}")
+        elif state == "failed":
+            p["error"] = info
+            write_post(p)
+            move_post(p, FAILED)
+            print(f"  FAILED on TikTok {p['id']}: {info}")
+        else:
+            write_post(p)
+            print(f"  waiting {p['id']}: {info}")
+    return 0
+
+
+class Tee:
+    def __init__(self, *streams):
+        self.streams = [s for s in streams if s is not None]
+
+    def write(self, text):
+        for s in self.streams:
+            s.write(text)
+
+    def flush(self):
+        for s in self.streams:
+            s.flush()
+
+
+def cmd_auto(_args):
+    """What the daily Windows task runs: build, push, sync, then report stock."""
+    cfg = load_config()
+    LOGS.mkdir(exist_ok=True)
+    with open(LOGS / "auto.log", "a", encoding="utf-8") as log:
+        real_stdout = sys.stdout
+        sys.stdout = Tee(real_stdout, log)
+        try:
+            print(f"\n===== {datetime.now():%Y-%m-%d %H:%M} =====")
+            cmd_build(argparse.Namespace(all=False, dry_run=False))
+            code = cmd_push(argparse.Namespace(dry_run=False, ids=[], now=None))
+            cmd_sync(None)
+            n, last, low = runway(cfg)
+            print(f"{n} upcoming post(s)" + (f", content lasts until {last:%a %d %b %H:%M}" if last else ""))
+            if low:
+                print(f"LOW STOCK: less than {cfg['low_stock_days']} day(s) of posts left. Add files to inbox/.")
+            return code
+        except Exception:
+            # pythonw has no console, so a crash would vanish: put the traceback in the log.
+            import traceback
+            print("CRASHED:\n" + traceback.format_exc())
+            return 1
+        finally:
+            sys.stdout = real_stdout
+
+
+def copy_to_clipboard(text):
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+        f.write(text)
+        tmp = f.name
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             f"Get-Content -Raw -Encoding UTF8 -LiteralPath '{tmp}' | Set-Clipboard"],
+            check=True, capture_output=True,
+        )
+        return True
+    except Exception:
+        return False
+    finally:
+        os.unlink(tmp)
+
+
+def cmd_next(args):
+    cfg = load_config()
+    posts = queued_posts()
+    if not posts:
+        print("Queue is empty. Add to inbox and run `python fable.py build`.")
+        return
+    p = posts[0]
+    caption = (p["_dir"] / "caption.txt").read_text(encoding="utf-8").strip()
+    print(f"NEXT: {p['id']}  (scheduled {p['scheduled'].replace('T', ' ')})")
+    print(f"Type: {p['type']}  Files: {', '.join(p['files'])}")
+    print(f"Folder: {p['_dir']}\n")
+    print("Caption:\n" + caption + "\n")
+    if copy_to_clipboard(caption):
+        print("Caption copied to clipboard.")
+    print("\nChecklist:")
+    if p["type"] == "slideshow":
+        print("  - Upload the slides in order (01, 02, ...) as a photo post")
+    else:
+        print("  - Upload video.mp4")
+    print("  - Paste the caption, then add a sound in TikTok")
+    if cfg["ai_label_reminder"]:
+        print("  - Turn on 'AI-generated content' (More options) if the images are AI")
+    print("  - Then run: python fable.py done")
+    if not args.no_open:
+        os.startfile(p["_dir"])
+
+
+def cmd_done(args):
+    posts = queued_posts()
+    if not posts:
+        print("Queue is empty.")
+        return
+    p = next((x for x in posts if x["id"] == args.id), None) if args.id else posts[0]
+    if p is None:
+        print("No queued post with id", args.id)
+        return
+    POSTED.mkdir(exist_ok=True)
+    meta = p["_dir"] / "post.json"
+    data = json.loads(meta.read_text(encoding="utf-8"))
+    data["posted"] = datetime.now().isoformat(timespec="minutes")
+    meta.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    shutil.move(str(p["_dir"]), str(POSTED / p["id"]))
+    print(f"Marked posted: {p['id']}  ({len(posts) - 1} left in queue)")
+
+
+# Commands that render or move posts. Two at once (say the 21:00 task while you run a build)
+# could render the same inbox folder twice, so they take turns.
+WRITERS = {"build", "restyle", "reschedule", "push", "sync", "auto", "done"}
+
+
+class run_lock:
+    """An OS file lock on .fable.lock: freed by the OS even if the process dies, so it never goes stale."""
+
+    def __enter__(self):
+        self.f = open(ROOT / ".fable.lock", "a+")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def __exit__(self, *exc):
+        self.f.close()  # closing the handle releases the lock
+        return False
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    ap = argparse.ArgumentParser(description="fablevibez TikTok post factory")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="turn inbox files into queued posts")
+    b.add_argument("--all", action="store_true", help="also post leftover images below min_slides")
+    b.add_argument("--dry-run", action="store_true", help="show what would be made")
+    r = sub.add_parser("restyle", help="re-render queued posts with the current text/font settings")
+    r.add_argument("ids", nargs="*", help="only posts whose id contains one of these")
+    r.add_argument("--sound", help="use this file from sounds/ for the restyled posts")
+    sub.add_parser("list", help="show queued and scheduled posts")
+    p = sub.add_parser("push", help="schedule queued posts on TikTok via the configured service")
+    p.add_argument("--dry-run", action="store_true", help="print the requests, send nothing")
+    p.add_argument("--now", metavar="ID", help="publish this one queued post right away")
+    p.add_argument("ids", nargs="*", help="only push posts whose id contains one of these")
+    sub.add_parser("reschedule", help="re-pack queued posts into the next free slots, weekday hooks on their day")
+    db = sub.add_parser("dashboard", help="open a local dashboard of everything (queue, schedule, stats)")
+    db.add_argument("--port", type=int, default=8765)
+    db.add_argument("--no-open", action="store_true", help="don't open the browser")
+    sub.add_parser("sync", help="check which scheduled posts went live")
+    sub.add_parser("check", help="verify the Zernio key/account and dry-run the next post")
+    sub.add_parser("auto", help="build + push + sync (for the daily task)")
+    n = sub.add_parser("next", help="manual mode: open the next post and copy its caption")
+    n.add_argument("--no-open", action="store_true", help="don't open the folder")
+    d = sub.add_parser("done", help="manual mode: mark the next (or given) post as posted")
+    d.add_argument("id", nargs="?")
+    args = ap.parse_args()
+    commands = {"build": cmd_build, "restyle": cmd_restyle, "reschedule": cmd_reschedule, "dashboard": cmd_dashboard, "list": cmd_list, "push": cmd_push, "sync": cmd_sync, "check": cmd_check,
+                "auto": cmd_auto, "next": cmd_next, "done": cmd_done}
+    if args.cmd in WRITERS:
+        with run_lock() as free:
+            if not free:
+                msg = f"Another fable.py {'/'.join(sorted(WRITERS))} run is busy; try again when it ends."
+                if args.cmd == "auto":  # the scheduled task: note it in the log and try next time
+                    LOGS.mkdir(exist_ok=True)
+                    with open(LOGS / "auto.log", "a", encoding="utf-8") as log:
+                        log.write(f"\n===== {datetime.now():%Y-%m-%d %H:%M} =====\nskipped: {msg}\n")
+                print(msg)
+                sys.exit(0 if args.cmd == "auto" else 1)
+            sys.exit(commands[args.cmd](args) or 0)
+    sys.exit(commands[args.cmd](args) or 0)
+
+
+if __name__ == "__main__":
+    main()

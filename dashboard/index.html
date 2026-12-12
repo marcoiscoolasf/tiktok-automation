@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Post factory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 fill=%22%231b1b1b%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2219%22 text-anchor=%22middle%22 fill=%22%23f7f5f0%22 font-family=%22Georgia%22%3Ef%3C/text%3E%3C/svg%3E">
+<style>
+:root {
+  --paper: #f7f5f0; --white: #fffdf9; --ink: #1b1b1b; --muted: #5f5f5f; --faint: #8b8780;
+  --rule: #dcd8cf; --soft: #eeebe4; --link: #1f4fbf;
+  --ok: #1d7a3e; --ok-bg: #e3f1e6; --warn: #8a5a00; --warn-bg: #fbf0d9; --bad: #b42318; --bad-bg: #fbe6e3;
+  /* chart series: validated categorical order, light steps */
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --grid: #e7e3da;
+  --serif: Georgia, "Times New Roman", serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+button, input, select { font: inherit; color: inherit; }
+code { font: 13px ui-monospace, Consolas, monospace; background: var(--soft); padding: 1px 5px; border-radius: 3px; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px 80px; }
+
+/* header */
+header { padding: 26px 0 0; }
+.masthead { display: flex; align-items: flex-end; gap: 20px; flex-wrap: wrap; }
+.masthead .name { font-family: var(--serif); font-size: 30px; line-height: 1.1; letter-spacing: -.01em; }
+.masthead .acct { color: var(--muted); font-size: 14px; padding-bottom: 3px; }
+.masthead .acct b { color: var(--ink); font-weight: 600; }
+.masthead .tools { margin-left: auto; display: flex; gap: 14px; align-items: center; font-size: 13.5px; color: var(--faint); padding-bottom: 3px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font-size: 13.5px; }
+.linkbtn:disabled { color: var(--faint); cursor: progress; }
+nav { display: flex; gap: 26px; border-bottom: 1px solid var(--rule); margin-top: 18px; overflow-x: auto; }
+nav a { color: var(--muted); text-decoration: none; padding: 10px 0 11px; font-size: 14.5px; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+nav a:hover { color: var(--ink); }
+nav a.on { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+.page { display: none; padding-top: 26px; }
+.page.on { display: block; }
+
+/* type */
+h2 { font: 600 12px/1.3 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 38px 0 12px; padding-top: 14px; border-top: 1px solid var(--rule); display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+h2:first-child { margin-top: 0; }
+h2 .aside { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 13px; color: var(--faint); display: inline-flex; gap: 10px; align-items: center; }
+.lead { font-family: var(--serif); font-size: 22px; line-height: 1.45; max-width: 860px; margin: 0 0 8px; }
+.lead b { font-weight: 700; }
+.note { color: var(--muted); font-size: 13.5px; margin: -4px 0 14px; max-width: 760px; }
+.small { font-size: 13px; } .muted { color: var(--muted); } .faint { color: var(--faint); }
+.num { font-variant-numeric: tabular-nums; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; }
+.two > div > h2:first-child { margin-top: 38px; }
+
+/* status words */
+.st { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.st::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: currentColor; }
+.st.queue { color: var(--muted); } .st.queue::before { background: transparent; border: 1.5px solid var(--muted); width: 7px; height: 7px; }
+.st.scheduled { color: var(--ok); } .st.posted { color: var(--link); } .st.failed { color: var(--bad); }
+.st.removed { color: var(--faint); text-decoration: line-through; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+
+/* attention list */
+.attn { list-style: none; margin: 18px 0 0; padding: 0; max-width: 860px; }
+.attn li { padding: 10px 14px; margin-bottom: 6px; border-left: 3px solid; font-size: 14.5px; }
+.attn li.warn { background: var(--warn-bg); border-color: var(--warn); }
+.attn li.bad { background: var(--bad-bg); border-color: var(--bad); }
+.attn li.ok { background: var(--ok-bg); border-color: var(--ok); }
+.msg { background: var(--white); border: 1px solid var(--rule); padding: 12px 14px; margin: 16px 0 0; white-space: pre-wrap; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+
+/* figures row */
+.figs { display: flex; flex-wrap: wrap; gap: 8px 40px; margin: 6px 0 4px; }
+.fig .v { font-family: var(--serif); font-size: 30px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.fig .k { color: var(--muted); font-size: 13px; }
+
+/* next video */
+.nextv { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; }
+.phone { width: 200px; aspect-ratio: 9/16; background: #000; border-radius: 6px; overflow: hidden; position: relative; }
+.phone video, .phone img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.phone .snd { position: absolute; left: 8px; bottom: 8px; background: rgba(255,255,255,.9); color: #111; border: 0; border-radius: 3px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
+.nextv .hook { font-family: var(--serif); font-size: 22px; line-height: 1.3; margin: 2px 0 12px; }
+dl.kv { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; min-width: 0; }
+.capbox { background: var(--white); border: 1px solid var(--rule); padding: 10px 12px; font-size: 14px; white-space: pre-wrap; margin-top: 12px; }
+.tags { color: var(--link); }
+
+/* tables */
+table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.t th { text-align: left; font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 7px 10px 7px 0; border-bottom: 1px solid var(--ink); white-space: nowrap; }
+table.t th.sort { cursor: pointer; user-select: none; }
+table.t th.sort:hover { color: var(--ink); }
+table.t th.on::after { content: " ↓"; } table.t th.on.asc::after { content: " ↑"; }
+table.t td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+table.t td.r, table.t th.r { text-align: right; font-variant-numeric: tabular-nums; }
+table.t tr.click { cursor: pointer; }
+table.t tr.click:hover td { background: var(--soft); }
+table.t tr.day td { border-bottom: 0; padding-top: 16px; font-weight: 600; font-size: 13px; }
+table.t img.th { width: 27px; height: 48px; object-fit: cover; display: block; background: #222; border-radius: 2px; }
+.clip { max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scroll { overflow-x: auto; }
+
+/* filters */
+.filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 0 0 16px; font-size: 14px; }
+.filters input, .filters select { background: var(--white); border: 1px solid var(--rule); border-radius: 3px; padding: 6px 9px; font-size: 14px; }
+.filters input { width: 230px; }
+.opt { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.opt button { background: none; border: 1px solid transparent; border-radius: 3px; padding: 4px 9px; cursor: pointer; color: var(--muted); font-size: 13.5px; }
+.opt button.on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+
+/* calendar */
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); }
+.cal .dow { font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); background: var(--soft); }
+.cell { min-height: 118px; padding: 6px 7px 8px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); background: var(--white); min-width: 0; }
+.cell.past { background: var(--paper); color: var(--faint); }
+.cell.today { box-shadow: inset 0 0 0 2px var(--ink); }
+.cell.out { background: transparent; }
+.cell .d { font-size: 12.5px; font-weight: 600; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 4px; }
+.cell .d .hol { color: var(--warn); font-weight: 600; font-size: 11.5px; text-align: right; }
+.ent { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; padding: 4px 0; cursor: pointer; font-size: 12.5px; line-height: 1.3; border-top: 1px dotted var(--rule); }
+.ent:hover .h { text-decoration: underline; }
+.ent img { width: 20px; height: 36px; object-fit: cover; border-radius: 2px; background: #222; }
+.ent .tm { font-weight: 600; font-variant-numeric: tabular-nums; }
+.ent .h { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ent .w .st { font-size: 11px; }
+.ent.removed { opacity: .5; text-decoration: line-through; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 26px; font-size: 13.5px; margin-top: 14px; }
+
+/* grids of covers */
+.covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 26px 18px; }
+.cov { cursor: pointer; min-width: 0; }
+.cov img { width: 100%; aspect-ratio: 9/16; object-fit: cover; display: block; background: #222; border-radius: 4px; }
+.cov:hover .ttl { text-decoration: underline; }
+.cov .ttl { font-weight: 600; font-size: 14px; line-height: 1.3; margin-top: 8px; }
+.cov .meta { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+.cov .stats { font-size: 12.5px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+/* charts */
+.chart { position: relative; margin-bottom: 6px; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .ax { fill: var(--faint); font-size: 11px; font-family: system-ui, sans-serif; }
+.chart .gl { stroke: var(--grid); stroke-width: 1; }
+.chart .base { stroke: var(--ink); stroke-width: 1; }
+.chart .hit { fill: transparent; cursor: pointer; }
+.chart .hit:hover { fill: rgba(0,0,0,.04); }
+.chart .lbl { fill: var(--ink); font-size: 11.5px; font-weight: 600; font-family: system-ui, sans-serif; }
+.tip { position: fixed; pointer-events: none; background: var(--white); border: 1px solid var(--ink); padding: 8px 10px; font-size: 13px; z-index: 80; max-width: 300px; display: none; box-shadow: 3px 3px 0 rgba(0,0,0,.08); }
+.tip .tt { color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+
+/* images library */
+.lib { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.scene { cursor: pointer; min-width: 0; }
+.scene img { width: 100%; aspect-ratio: 3/4; object-fit: cover; display: block; background: #222; border-radius: 3px; }
+.scene .cap { font-size: 11.5px; margin-top: 3px; display: flex; justify-content: space-between; color: var(--faint); }
+.scene .cap .used { color: var(--link); font-weight: 600; } .scene .cap .free { color: var(--ok); font-weight: 600; } .scene .cap .inbox { color: var(--warn); font-weight: 600; }
+.scene.usedimg img { opacity: .55; }
+.meter { display: inline-flex; height: 8px; width: 160px; background: var(--soft); }
+.meter i { display: block; height: 100%; }
+details.plan { border-top: 1px solid var(--rule); padding: 10px 0; }
+details.plan summary { cursor: pointer; font-weight: 600; }
+
+/* sounds */
+.sndrow { display: grid; grid-template-columns: 46px minmax(0, 220px) minmax(0, 1fr) 200px; gap: 18px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--rule); }
+.play { width: 40px; height: 40px; border-radius: 50%; border: 1.5px solid var(--ink); background: var(--white); cursor: pointer; font-size: 13px; }
+.play:hover { background: var(--ink); color: var(--paper); }
+.wave { display: flex; align-items: center; gap: 2px; height: 40px; }
+.wave i { flex: 1; min-height: 2px; border-radius: 1px; }
+
+/* lists */
+.pool { max-height: 420px; overflow: auto; border-top: 1px solid var(--rule); }
+.pool div { padding: 6px 0; border-bottom: 1px solid var(--rule); font-size: 14px; display: flex; justify-content: space-between; gap: 12px; }
+ol.steps { margin: 0; padding-left: 22px; max-width: 820px; }
+ol.steps li { margin-bottom: 10px; }
+pre.log { background: var(--white); border: 1px solid var(--rule); padding: 12px 14px; margin: 0; max-height: 560px; overflow: auto; font: 12.5px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+pre.log .h { font-weight: 700; } pre.log .e { color: var(--bad); } pre.log .ok { color: var(--ok); }
+
+/* modal */
+.modal { position: fixed; inset: 0; background: rgba(20,18,14,.55); display: none; align-items: center; justify-content: center; padding: 24px; z-index: 60; }
+.modal.open { display: flex; }
+.sheet { background: var(--paper); border: 1px solid var(--ink); max-width: 940px; width: 100%; max-height: 92vh; overflow: auto; display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 26px; padding: 26px; position: relative; }
+.sheet .phone { width: 290px; }
+.sheet .x { position: absolute; top: 10px; right: 12px; background: none; border: 0; font-size: 22px; cursor: pointer; line-height: 1; }
+.sheet h3 { font-family: var(--serif); font-weight: 400; font-size: 24px; line-height: 1.3; margin: 6px 30px 12px 0; }
+.slides { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 14px; }
+.slides img { width: 50px; height: 89px; object-fit: cover; border-radius: 2px; }
+.big34 { width: 290px; aspect-ratio: 3/4; object-fit: cover; display: block; background: #222; }
+.btn { background: var(--white); border: 1px solid var(--ink); border-radius: 3px; padding: 5px 12px; cursor: pointer; font-size: 13.5px; text-decoration: none; color: var(--ink); display: inline-block; }
+.btn:hover { background: var(--ink); color: var(--paper); }
+
+@media (max-width: 900px) { .two, .nextv, .sheet { grid-template-columns: 1fr; } .cal { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cal .dow { display: none; } .sndrow { grid-template-columns: 46px 1fr; } .sndrow .wave, .sndrow .use { grid-column: 1 / -1; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="masthead">
+      <div class="name">Post factory</div>
+      <div class="acct" id="acct">loading account…</div>
+      <div class="tools"><span id="updated"></span><button class="linkbtn" id="btnRefresh">Refresh</button><button class="linkbtn" id="btnSync" title="Ask Zernio which uploaded videos have gone live, and record them">Check what went live</button></div>
+    </div>
+    <nav id="nav"></nav>
+  </header>
+
+  <!-- TODAY -->
+  <section class="page" data-page="today">
+    <p class="lead" id="summary">Loading…</p>
+    <ul class="attn" id="attention"></ul>
+    <div id="msgs"></div>
+    <div class="two">
+      <div><h2>Next video</h2><div id="next"></div>
+        <h2>Recently posted <span class="aside"><a href="#stats">All stats</a></span></h2>
+        <p class="note">TikTok shares view counts 24 to 48 hours after a video goes live, so the newest ones show none yet.</p>
+        <div class="scroll"><table class="t" id="recent"></table></div></div>
+      <div><h2>Next 7 days <span class="aside"><a href="#schedule">Full schedule</a></span></h2><div class="scroll"><table class="t" id="week"></table></div></div>
+    </div>
+    <h2>What the words on this page mean</h2>
+    <dl class="kv" style="max-width:860px">
+      <dt><span class="st queue">Made</span></dt><dd>The video is rendered and saved on this computer. It gets uploaded to Zernio a few days before its time.</dd>
+      <dt><span class="st scheduled">Uploaded</span></dt><dd>Zernio has the video and will put it on TikTok at its time, even if this computer is off.</dd>
+      <dt><span class="st posted">Posted</span></dt><dd>The video is live on TikTok.</dd>
+      <dt><span class="st failed">Failed</span></dt><dd>TikTok or Zernio refused it. The reason is shown on the video.</dd>
+      <dt>Hook</dt><dd>The line of text on the first image, like "how it feels during a 3am walk >>".</dd>
+    </dl>
+  </section>
+
+  <!-- SCHEDULE -->
+  <section class="page" data-page="schedule">
+    <p class="lead" id="schedLead"></p>
+    <div class="filters">
+      <input id="fSearch" placeholder="Search hooks and captions">
+      <select id="fSound"></select>
+      <select id="fStage"><option value="">All videos</option><option value="queue">Made, not uploaded yet</option><option value="scheduled">Uploaded to Zernio</option><option value="posted">Posted</option><option value="failed">Failed</option></select>
+      <span class="faint" id="calCount"></span>
+    </div>
+    <div class="cal" id="calendar"></div>
+    <div class="key">
+      <span><span class="st queue">Made</span> on this computer</span>
+      <span><span class="st scheduled">Uploaded</span> to Zernio</span>
+      <span><span class="st posted">Posted</span></span>
+      <span><span class="st failed">Failed</span></span>
+      <span><span style="color:var(--warn);font-weight:600">Holiday names</span> mark days a holiday hook is pinned to</span>
+    </div>
+  </section>
+
+  <!-- VIDEOS -->
+  <section class="page" data-page="videos">
+    <div class="filters">
+      <input id="pSearch" placeholder="Search hooks and captions">
+      <select id="pSound"></select>
+      <span class="opt" id="pStage"></span>
+      <select id="pSort"><option value="soon">Soonest first</option><option value="late">Newest first</option><option value="views">Most views</option></select>
+      <span class="faint" id="postsCount"></span>
+    </div>
+    <div class="covers" id="postCards"></div>
+  </section>
+
+  <!-- STATS -->
+  <section class="page" data-page="stats">
+    <p class="lead" id="statsLead"></p>
+    <div class="figs" id="figs"></div>
+    <h2>Views per video <span class="aside" id="anSync"></span></h2>
+    <p class="note">Every video on the account, oldest on the left. Point at a bar to see the video; click it to open it on TikTok.</p>
+    <div class="chart" id="anViews"></div>
+    <div class="two">
+      <div><h2>Followers over time</h2><p class="note">TikTok only reports today's number, so this page saves a reading every time it loads.</p><div class="chart" id="anFollowers"></div></div>
+      <div><h2>Average views by sound</h2><p class="note">Only videos made here that already have stats.</p><div class="chart" id="anSound"></div></div>
+    </div>
+    <div class="two">
+      <div><h2>Average views by day posted</h2><p class="note">Day of the week, your time.</p><div class="chart" id="anDow"></div></div>
+      <div><h2>Average views by hour posted</h2><p class="note">Hour of the day, your time. Hours with no videos are left out.</p><div class="chart" id="anHour"></div></div>
+    </div>
+    <h2>Every video <span class="aside">click a column name to sort</span></h2>
+    <div class="scroll"><table class="t" id="anTable"></table></div>
+  </section>
+
+  <!-- IMAGES -->
+  <section class="page" data-page="images">
+    <p class="lead" id="libLead">Loading your images…</p>
+    <div class="filters">
+      <input id="lSearch" placeholder="Search Midjourney prompts">
+      <select id="lSession"></select>
+      <span class="opt" id="lShow"></span>
+      <span class="faint" id="libCount"></span>
+    </div>
+    <p class="note">One picture per Midjourney prompt. Each prompt has 4 versions; the picture is the version a video used, or the first one. Click one for the full prompt and the videos it's in.</p>
+    <div id="library"></div>
+    <h2>Plans <span class="aside">tools/mj_plan_*.json</span></h2>
+    <p class="note">A plan groups Midjourney images into themed videos, each with its hook, caption and sound. "Built" means the video has been made.</p>
+    <div id="plans"></div>
+    <h2>Inbox <span class="aside">inbox/</span></h2>
+    <div id="inbox"></div>
+  </section>
+
+  <!-- SOUNDS -->
+  <section class="page" data-page="sounds">
+    <p class="lead" id="soundLead"></p>
+    <div id="soundRows" style="border-top:1px solid var(--ink)"></div>
+  </section>
+
+  <!-- WORDS -->
+  <section class="page" data-page="words">
+    <div class="filters"><input id="wSearch" placeholder="Search"><span class="faint" id="wCount"></span></div>
+    <div class="scroll"><table class="t" id="wTable"></table></div>
+    <div class="two">
+      <div><h2>Spare hooks <span class="aside">hooks.txt</span></h2><p class="note">Used for a folder in the inbox that has no hook.txt of its own.</p><div class="pool" id="hookPool"></div></div>
+      <div><h2>Spare captions <span class="aside">captions.txt</span></h2><p class="note">Used for a folder in the inbox that has no caption.txt of its own.</p><div class="pool" id="capPool"></div></div>
+    </div>
+    <h2>Hashtags</h2><div id="hashtags"></div>
+  </section>
+
+  <!-- HOW IT RUNS -->
+  <section class="page" data-page="runs">
+    <p class="lead" id="taskLead"></p>
+    <h2>What happens on each run</h2>
+    <ol class="steps" id="steps"></ol>
+    <h2>Logs <span class="aside opt" id="logTabs"></span></h2>
+    <pre class="log" id="logView"></pre>
+    <h2>Settings <span class="aside">config.json</span></h2>
+    <p class="note">Change these in config.json. After changing how videos look, run <code>python fable.py restyle</code> to redo the videos that are made but not uploaded yet.</p>
+    <div class="scroll"><table class="t" id="config"></table></div>
+  </section>
+</div>
+
+<div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+<div class="tip" id="tip"></div>
+<audio id="audio"></audio>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)", "var(--s8)"];
+const WORD = { queue: "Made", scheduled: "Uploaded", posted: "Posted", failed: "Failed", removed: "Taken down" };
+const PAGES = [["today", "Today"], ["schedule", "Schedule"], ["videos", "Videos"], ["stats", "Stats"], ["images", "Images"], ["sounds", "Sounds"], ["words", "Hooks & captions"], ["runs", "How it runs"]];
+const HOLIDAYS = { "12-24": "Christmas Eve", "12-25": "Christmas", "12-26": "after Christmas", "12-31": "New Year's Eve", "01-01": "New Year's Day", "02-14": "Valentine's", "10-31": "Halloween" };
+let S = null, L = null, LIB = null, soundColor = {}, page = "today", logName = null;
+const ui = { pStage: "", lShow: "all", anSort: ["published", -1] };
+
+/* ---------- formatting ---------- */
+const parse = (iso) => iso ? new Date(iso) : null;
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DOWL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const pad = (n) => String(n).padStart(2, "0");
+const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fmtDay = (d) => `${DOW[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`;
+const fmtWhen = (iso) => { const d = parse(iso); return d ? `${fmtDay(d)}, ${hm(d)}` : "–"; };
+const fmtDate = (d) => `${d.getDate()} ${MON[d.getMonth()]}`;
+const cap1 = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+function dayWords(d) {
+  const t = new Date(); t.setHours(0, 0, 0, 0); const x = new Date(d); x.setHours(0, 0, 0, 0);
+  const n = Math.round((x - t) / 86400000);
+  return n === 0 ? "today" : n === 1 ? "tomorrow" : n === -1 ? "yesterday" : n > 1 && n < 7 ? DOWL[d.getDay()] : `${DOWL[d.getDay()]} ${d.getDate()} ${MONL[d.getMonth()]}`;
+}
+function rel(iso) {
+  const d = parse(iso); if (!d) return "";
+  let s = Math.round((d - new Date()) / 1000); const past = s < 0; s = Math.abs(s);
+  const t = s < 90 ? "a minute" : s < 3600 ? `${Math.round(s / 60)} minutes` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.round(s / 86400)} days`;
+  return past ? `${t} ago` : `in ${t}`;
+}
+function countdown(iso) {
+  let s = Math.max(0, Math.round((parse(iso) - new Date()) / 1000));
+  const d = Math.floor(s / 86400); s %= 86400;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return "in " + (d ? `${d} day${d > 1 ? "s" : ""} ${h} h` : h ? `${h} h ${m} min` : `${m} min ${pad(s % 60)} s`);
+}
+const shortHook = (h) => (h || "").replace(/^how it feels during\s+/i, "").replace(/\s*>>\s*$/, "") || "(no hook)";
+const num = (n) => n == null ? "–" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "K" : Math.round(n).toLocaleString();
+const full = (n) => n == null ? "–" : Math.round(n).toLocaleString();
+const pct = (x) => x == null || !isFinite(x) ? "–" : (x * 100).toFixed(1) + "%";
+const plural = (n, w, ws) => `${n.toLocaleString()} ${n === 1 ? w : ws || w + "s"}`;
+const soundName = (n) => (n || "").replace(/\.\w+$/, "");
+const sound = (n) => n ? `<span class="swatch" style="background:${soundColor[n] || "#999"}"></span>${esc(soundName(n))}` : `<span class="faint">none</span>`;
+const st = (stage) => `<span class="st ${stage}">${WORD[stage] || esc(stage)}</span>`;
+const sorted = () => S.posts.slice().sort((a, b) => a.scheduled.localeCompare(b.scheduled));
+const allTags = (p) => p.hashtags.join(" ") + (S.config.ai_hashtag && !p.hashtags.includes(S.config.ai_hashtag) ? " " + S.config.ai_hashtag : "");
+const liveStatus = (p) => L && L.statuses ? L.statuses[p.dir] : null;
+const vidId = (u) => ((u || "").match(/video\/(\d+)/) || [])[1] || null;
+function statsFor(p) {
+  // Zernio's stats use their own ids and add tracking to links: match on the TikTok video number,
+  // or, before the video is marked as posted, on its time and caption.
+  if (!L || !L.analytics || p.stage === "queue") return null;
+  const pid = p.upload && p.upload.post_id, ls = liveStatus(p), v = vidId(p.url || (ls && ls.url));
+  const t = parse(p.scheduled).getTime(), cap = plainCaption(p.caption).slice(0, 20).toLowerCase();
+  return L.analytics.find((a) => (pid && a.post_id === pid) || (v && vidId(a.url) === v))
+    || L.analytics.find((a) => a.published && Math.abs(parse(a.published) - t) < 20 * 60000 && plainCaption(a.content).toLowerCase().startsWith(cap)) || null;
+}
+const plainCaption = (c) => (c || "").split("\n")[0].replace(/#\S+/g, "").replace(/\s+/g, " ").trim() || "(no caption)";
+const engagement = (a) => a && a.views ? ((a.likes || 0) + (a.comments || 0) + (a.shares || 0)) / a.views : null;
+const upcoming = () => sorted().filter((p) => p.stage === "queue" || p.stage === "scheduled");
+
+/* ---------- data ---------- */
+async function load(force) {
+  S = await fetch("/api/state").then((r) => r.json());
+  S.sounds.forEach((s, i) => (soundColor[s.name] = SERIES[i % SERIES.length]));
+  render();
+  if (force || !L) {
+    try { L = await fetch("/api/live" + (force ? "?force=1" : "")).then((r) => r.json()); }
+    catch (e) { L = { errors: ["Could not reach Zernio: " + e], analytics: [] }; }
+    render();
+  }
+  if (page === "images" && (force || !LIB)) loadLibrary();
+  if (page === "runs") loadLog();
+}
+async function loadLibrary() {
+  try { LIB = await fetch("/api/library").then((r) => r.json()); } catch (e) { LIB = { sessions: [], plans: [], error: String(e) }; }
+  if (page === "images") renderImages();
+}
+
+/* ---------- shell ---------- */
+function route() {
+  const want = location.hash.slice(1);
+  page = PAGES.some(([k]) => k === want) ? want : "today";
+  document.querySelectorAll(".page").forEach((el) => el.classList.toggle("on", el.dataset.page === page));
+  $("nav").innerHTML = PAGES.map(([k, t]) => `<a href="#${k}" class="${k === page ? "on" : ""}">${t}</a>`).join("");
+  if (page === "images" && !LIB) loadLibrary();
+  if (page === "runs") loadLog();
+  render();
+}
+window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
+
+function render() {
+  if (!S) return;
+  const acct = L && L.account;
+  $("acct").innerHTML = acct
+    ? `<b>@${esc(acct.username)}</b> · ${full(acct.followers)} followers · ${full(acct.likes)} likes · ${full(acct.videos)} videos · <a href="${esc(acct.url || "#")}" target="_blank" rel="noopener">open on TikTok</a>`
+    : L ? `<span style="color:var(--bad)">Can't reach Zernio right now</span>` : "loading account…";
+  $("updated").textContent = `Updated ${hm(new Date())}`;
+  ({ today: renderToday, schedule: renderSchedule, videos: renderVideos, stats: renderStats, images: renderImages,
+     sounds: renderSounds, words: renderWords, runs: renderRuns })[page]();
+  tick();
+}
+
+/* ---------- today ---------- */
+function problems() {
+  const out = [], now = new Date(), acct = L && L.account, t = S.task || {};
+  if (!S.key_set) out.push(["bad", "There is no Zernio API key in the .env file, so nothing can be uploaded."]);
+  if (L && L.errors) L.errors.forEach((e) => out.push(["warn", e]));
+  if (acct && acct.needs_reconnect) out.push(["bad", "Zernio has lost the connection to TikTok. Reconnect the account on zernio.com."]);
+  S.posts.filter((p) => p.stage === "failed").forEach((p) => out.push(["bad", `“${shortHook(p.hook)}” failed: ${p.error || "no reason given"}.`]));
+  if (t.supported && !t.registered) out.push(["warn", "Automatic posting is off. Run setup_daily_task.ps1 to turn it on."]);
+  if (t.registered && t.last_result && !["0", "267011", "267009"].includes(t.last_result)) out.push(["warn", `The last automatic run (${t.last_iso ? fmtWhen(t.last_iso) : t.last_run}) ended with an error. The log under “How it runs” says why.`]);
+  if (S.runway.low) out.push(["warn", `Less than ${S.config.low_stock_days} days of videos are left. Add images to the inbox.`]);
+  const overdue = S.posts.filter((p) => p.stage === "queue" && parse(p.scheduled) < now).length;
+  if (overdue) out.push(["warn", `${plural(overdue, "video")} missed its time because the computer was off. The next run moves ${overdue === 1 ? "it" : "them"} to the next free times.`]);
+  if (S.busiest_day > 15) out.push(["warn", `One day has ${S.busiest_day} videos. TikTok holds back anything over 15 a day.`]);
+  return out;
+}
+function renderToday() {
+  const now = new Date(), up = upcoming();
+  const next = up.find((p) => parse(p.scheduled) >= new Date(now - 60000)) || up[0];
+  const made = S.posts.filter((p) => p.stage === "queue").length, onZ = S.posts.filter((p) => p.stage === "scheduled").length;
+  const last = parse(S.runway.last), days = last ? Math.max(0, Math.ceil((last - now) / 86400000)) : 0, t = S.task || {};
+  let s = t.registered ? "Automatic posting is <b>on</b>. " : t.supported ? "Automatic posting is <b>off</b>. " : "";
+  if (next) s += `The next video, “${esc(shortHook(next.hook))}”, goes out <b>${dayWords(parse(next.scheduled))} at ${hm(parse(next.scheduled))}</b> (<span data-cd="${esc(next.scheduled)}"></span>). `;
+  else s += "There are no videos waiting. ";
+  if (up.length) s += `${plural(onZ, "video is", "videos are")} already uploaded to Zernio, and ${plural(made, "more is", "more are")} made and waiting on this computer. You have videos until <b>${dayWords(last)}</b>, ${plural(days, "day")} from now.`;
+  $("summary").innerHTML = s;
+  const pr = problems();
+  $("attention").innerHTML = pr.length ? pr.map(([c, m]) => `<li class="${c}">${esc(m)}</li>`).join("") : `<li class="ok">Nothing needs your attention.</li>`;
+
+  if (next) {
+    const ls = liveStatus(next), d = parse(next.scheduled);
+    setIfChanged("next", `<div class="nextv">
+      <div class="phone">${next.video ? `<video src="${next.video}" poster="${next.thumb}" muted autoplay loop playsinline></video><button class="snd" onclick="toggleMute(this)">sound off</button>` : `<img src="${next.thumb}">`}</div>
+      <div>
+        <div class="muted">${cap1(dayWords(d))} at ${hm(d)}</div>
+        <div class="hook">${esc(next.hook)}</div>
+        <dl class="kv">
+          <dt>Status</dt><dd>${st(next.stage)} <span class="muted small">${next.stage === "scheduled" ? "Zernio will post it" : `gets uploaded ${S.config.push_ahead_days} days before`}</span></dd>
+          <dt>Sound</dt><dd>${sound(next.sound)}</dd>
+          <dt>Images</dt><dd>${next.sources || "–"}</dd>
+        </dl>
+        <div class="capbox">${esc(next.caption)}\n<span class="tags">${esc(allTags(next))}</span></div>
+        <div style="margin-top:12px"><button class="btn" onclick="openPost('${esc(next.dir)}')">All details</button></div>
+      </div></div>`);
+  } else setIfChanged("next", `<p class="muted">Nothing is waiting. Put a folder of images in inbox/.</p>`);
+
+  const horizon = new Date(now.getTime() + 7 * 86400000), since = new Date(now); since.setHours(0, 0, 0, 0);
+  const wk = sorted().filter((p) => { const d = parse(p.scheduled); return d >= since && d <= horizon; });
+  let html = "", lastDay = "";
+  wk.forEach((p) => {
+    const d = parse(p.scheduled), k = dayKey(d);
+    if (k !== lastDay) { const w = dayWords(d), name = w === "today" || w === "tomorrow" ? cap1(w) : DOWL[d.getDay()]; html += `<tr class="day"><td colspan="4">${name}, ${d.getDate()} ${MON[d.getMonth()]}</td></tr>`; lastDay = k; }
+    html += `<tr class="click" onclick="openPost('${esc(p.dir)}')"><td class="num" style="width:52px">${hm(d)}</td><td>${esc(shortHook(p.hook))}</td><td style="white-space:nowrap">${sound(p.sound)}</td><td class="r">${st(p.stage)}</td></tr>`;
+  });
+  $("week").innerHTML = html || `<tr><td class="muted">Nothing in the next 7 days.</td></tr>`;
+
+  const posted = sorted().filter((p) => p.stage === "posted" || p.stage === "removed").reverse().slice(0, 8);
+  $("recent").innerHTML = `<tr><th></th><th>Video</th><th>Posted</th><th class="r">Views</th><th class="r">Likes</th><th></th></tr>` +
+    (posted.map((p) => {
+      const a = statsFor(p), ls = liveStatus(p), url = p.url || (a && a.url) || (ls && ls.url);
+      return `<tr class="click" onclick="openPost('${esc(p.dir)}')"><td style="width:36px"><img class="th" src="${p.thumb}" loading="lazy"></td><td>${esc(shortHook(p.hook))} ${p.stage === "removed" ? st("removed") : ""}</td>
+        <td class="muted">${fmtWhen(p.posted || p.scheduled)}</td><td class="r">${a ? full(a.views) : "<span class='faint'>not yet</span>"}</td><td class="r">${a ? full(a.likes) : ""}</td>
+        <td class="r">${url && p.stage !== "removed" ? `<a href="${esc(url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">TikTok</a>` : ""}</td></tr>`;
+    }).join("") || `<tr><td colspan="6" class="muted">Nothing posted by this computer yet.</td></tr>`);
+}
+
+/* ---------- schedule ---------- */
+function soundOptions(sel, label) {
+  if (sel.options.length !== S.sounds.length + 1) sel.innerHTML = `<option value="">${label}</option>` + S.sounds.map((s) => `<option value="${esc(s.name)}">${esc(soundName(s.name))}</option>`).join("");
+}
+function renderSchedule() {
+  const posts = sorted(), up = upcoming(), last = parse(S.runway.last);
+  $("schedLead").innerHTML = up.length ? `${plural(up.length, "video")} coming up, ${S.config.post_times.length} a day at ${S.config.post_times.join(" and ")}, until <b>${last ? dayWords(last) : "–"}</b>.` : "Nothing is scheduled.";
+  soundOptions($("fSound"), "All sounds");
+  const q = $("fSearch").value.trim().toLowerCase(), snd = $("fSound").value, stg = $("fStage").value;
+  const shown = posts.filter((p) => (!q || (p.hook + " " + p.caption).toLowerCase().includes(q)) && (!snd || p.sound === snd) && (!stg || p.stage === stg || (stg === "posted" && p.stage === "removed")));
+  $("calCount").textContent = shown.length !== posts.length ? `showing ${shown.length} of ${posts.length}` : plural(posts.length, "video");
+  if (!posts.length) { $("calendar").innerHTML = ""; return; }
+  const now = new Date(), dates = posts.map((p) => parse(p.scheduled));
+  let start = new Date(Math.min(now, ...dates)); start.setHours(0, 0, 0, 0);
+  const wkAgo = new Date(now); wkAgo.setDate(wkAgo.getDate() - 7); wkAgo.setHours(0, 0, 0, 0);
+  if (start < wkAgo) start = wkAgo;
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const end = new Date(Math.max(now, ...dates)); end.setHours(23, 59, 59);
+  const byDay = {};
+  shown.forEach((p) => { const k = dayKey(parse(p.scheduled)); (byDay[k] = byDay[k] || []).push(p); });
+  let html = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((d) => `<div class="dow">${d}</div>`).join("");
+  for (let d = new Date(start); d <= end || d.getDay() !== 1; d.setDate(d.getDate() + 1)) {
+    const k = dayKey(d), list = byDay[k] || [], isToday = k === dayKey(now), past = d < new Date(now.toDateString());
+    const hol = HOLIDAYS[k.slice(5)];
+    html += `<div class="cell ${isToday ? "today" : ""} ${past ? "past" : ""} ${d > end ? "out" : ""}">
+      <div class="d"><span>${isToday ? "Today" : d.getDate() + " " + MON[d.getMonth()]}</span>${hol ? `<span class="hol">${hol}</span>` : ""}</div>
+      ${list.map((p) => `<div class="ent ${p.stage === "removed" ? "removed" : ""}" onclick="openPost('${esc(p.dir)}')" title="${esc(p.hook)}"><img src="${p.thumb}" loading="lazy">
+        <div><span class="tm">${hm(parse(p.scheduled))}</span> <span class="h">${esc(shortHook(p.hook))}</span><div class="w">${st(p.stage)}</div></div></div>`).join("")}
+    </div>`;
+    if (d > end && d.getDay() === 0) break;
+  }
+  $("calendar").innerHTML = html;
+}
+
+/* ---------- videos ---------- */
+function renderVideos() {
+  soundOptions($("pSound"), "All sounds");
+  const opts = [["", "All"], ["queue", "Made"], ["scheduled", "Uploaded"], ["posted", "Posted"], ["failed", "Failed"]];
+  const cnt = (k) => k ? S.posts.filter((p) => p.stage === k || (k === "posted" && p.stage === "removed")).length : S.posts.length;
+  $("pStage").innerHTML = opts.map(([k, t]) => `<button class="${ui.pStage === k ? "on" : ""}" onclick="ui.pStage='${k}';renderVideos()">${t} (${cnt(k)})</button>`).join("");
+  const q = $("pSearch").value.trim().toLowerCase(), snd = $("pSound").value, sort = $("pSort").value;
+  const list = S.posts.filter((p) => (!q || (p.hook + " " + p.caption).toLowerCase().includes(q)) && (!snd || p.sound === snd) && (!ui.pStage || p.stage === ui.pStage || (ui.pStage === "posted" && p.stage === "removed")));
+  list.sort((a, b) => sort === "views" ? ((statsFor(b) || {}).views ?? -1) - ((statsFor(a) || {}).views ?? -1) : sort === "late" ? b.scheduled.localeCompare(a.scheduled) : a.scheduled.localeCompare(b.scheduled));
+  $("postsCount").textContent = plural(list.length, "video");
+  $("postCards").innerHTML = list.map((p) => {
+    const a = statsFor(p);
+    return `<div class="cov" onclick="openPost('${esc(p.dir)}')"><img src="${p.thumb}" loading="lazy">
+      <div class="ttl">${esc(shortHook(p.hook))}</div>
+      <div class="meta">${fmtWhen(p.posted || p.scheduled)}</div>
+      <div class="meta">${st(p.stage)} · ${sound(p.sound)}</div>
+      ${a ? `<div class="stats">${full(a.views)} views · ${full(a.likes)} likes</div>` : ""}</div>`;
+  }).join("") || `<p class="muted">No videos match.</p>`;
+}
+
+/* ---------- stats ---------- */
+function videoTip(d) {
+  const a = d.a;
+  return `<div class="tt">${a.published ? fmtWhen(a.published) : ""}</div><div style="margin-bottom:4px">${esc((a.content || "(no caption)").split("\n")[0].slice(0, 90))}</div>
+    <b>${full(a.views)}</b> views · ${full(a.likes)} likes · ${full(a.comments)} comments · ${full(a.shares)} shares`;
+}
+function renderStats() {
+  if (!L) { $("statsLead").textContent = "Loading stats from Zernio…"; return; }
+  const an = L.analytics || [];
+  const sum = (k) => an.reduce((s, a) => s + (a[k] || 0), 0), views = sum("views");
+  const best = an.slice().sort((a, b) => (b.views || 0) - (a.views || 0))[0];
+  $("statsLead").innerHTML = an.length
+    ? `Your ${plural(an.length, "video")} have <b>${full(views)} views</b> in total, about ${full(views / an.length)} each. The most watched is “${esc(plainCaption(best.content).slice(0, 60))}” with ${full(best.views)} views.`
+    : "No stats yet. TikTok shares them 24 to 48 hours after a video goes live.";
+  const eng = views ? (sum("likes") + sum("comments") + sum("shares")) / views : null;
+  $("figs").innerHTML = [["views", full(views)], ["likes", full(sum("likes"))], ["comments", full(sum("comments"))], ["shares", full(sum("shares"))],
+    ["engagement (likes, comments and shares per view)", pct(eng)]].map(([k, v]) => `<div class="fig"><div class="v">${v}</div><div class="k">${k}</div></div>`).join("");
+  $("anSync").textContent = L.analytics_sync ? "Zernio last fetched stats " + rel(L.analytics_sync) : "";
+  const chrono = an.filter((a) => a.published).sort((a, b) => a.published.localeCompare(b.published));
+  barChart($("anViews"), chrono.map((a) => ({ x: fmtDate(parse(a.published)), y: a.views || 0, a })), { height: 260, tip: videoTip, click: (d) => d.a.url && window.open(d.a.url, "_blank"), empty: "No stats yet." });
+  const hist = (S.history || []).filter((h) => h.followers != null);
+  lineChart($("anFollowers"), hist.map((h) => ({ t: parse(h.t), y: h.followers })), { height: 200,
+    empty: hist.length ? `First reading ${fmtWhen(hist[0].t)}: ${full(hist[0].followers)} followers. The line starts once there's a second reading.` : "No readings yet." });
+  const bySound = S.sounds.map((s) => {
+    const xs = S.posts.filter((p) => p.sound === s.name).map(statsFor).filter(Boolean);
+    return { x: soundName(s.name), y: xs.length ? xs.reduce((t, a) => t + (a.views || 0), 0) / xs.length : 0, n: xs.length, color: soundColor[s.name] };
+  }).filter((d) => d.n);
+  const tipAvg = (d) => `<b>${esc(d.x)}</b><br>${full(d.y)} views on average, from ${plural(d.n, "video")}`;
+  barChart($("anSound"), bySound, { height: 200, labels: true, tip: tipAvg, empty: "None of the videos with your sounds has stats yet." });
+  const group = (fn, keys, labels) => keys.map((k, i) => { const v = chrono.filter((a) => fn(parse(a.published)) === k); return { x: labels[i], y: v.length ? v.reduce((t, a) => t + (a.views || 0), 0) / v.length : 0, n: v.length }; });
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  barChart($("anDow"), group((d) => d.getDay(), order, order.map((i) => DOW[i])), { height: 190, labels: true, tip: tipAvg, empty: "No data yet." });
+  const hours = [...new Set(chrono.map((a) => parse(a.published).getHours()))].sort((a, b) => a - b);
+  barChart($("anHour"), group((d) => d.getHours(), hours, hours.map((h) => pad(h))), { height: 190, tip: tipAvg, empty: "No data yet." });
+
+  const mine = new Set(S.posts.map(statsFor).filter(Boolean));
+  const rows = an.map((a) => ({ ...a, eng: engagement(a), by: mine.has(a) ? "this computer" : "TikTok app" }));
+  const [sk, sd] = ui.anSort;
+  rows.sort((a, b) => { const x = a[sk] ?? -1, y = b[sk] ?? -1; return (x > y ? 1 : x < y ? -1 : 0) * sd; });
+  const cols = [["content", "Caption"], ["published", "Posted"], ["by", "Posted from"], ["views", "Views", 1], ["likes", "Likes", 1], ["comments", "Comments", 1], ["shares", "Shares", 1], ["eng", "Engagement", 1]];
+  $("anTable").innerHTML = `<tr><th></th>${cols.map(([k, t, r]) => `<th class="sort ${r ? "r" : ""} ${k === sk ? "on" + (sd > 0 ? " asc" : "") : ""}" onclick="sortAn('${k}')">${t}</th>`).join("")}</tr>` +
+    rows.map((a) => `<tr><td style="width:36px">${a.thumb ? `<img class="th" src="${esc(a.thumb)}" loading="lazy" onerror="this.style.visibility='hidden'">` : ""}</td>
+      <td><div class="clip">${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc((a.content || "(no caption)").split("\n")[0])}</a>` : esc((a.content || "").split("\n")[0])}</div></td>
+      <td class="muted" style="white-space:nowrap">${a.published ? fmtWhen(a.published) : ""}</td><td class="muted">${a.by}</td>
+      <td class="r"><b>${full(a.views)}</b></td><td class="r">${full(a.likes)}</td><td class="r">${full(a.comments)}</td><td class="r">${full(a.shares)}</td><td class="r">${pct(a.eng)}</td></tr>`).join("");
+}
+function sortAn(k) { ui.anSort = [k, ui.anSort[0] === k ? -ui.anSort[1] : (k === "content" || k === "by" ? 1 : -1)]; renderStats(); }
+
+/* ---------- charts (plain SVG) ---------- */
+function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; }
+function barChart(el, data, o) {
+  if (!data.length || data.every((d) => !d.y)) { el.innerHTML = `<p class="muted small">${o.empty}</p>`; return; }
+  const W = Math.max(300, el.clientWidth || 600), H = o.height || 200, padL = 46, padR = 6, padT = 18, padB = 24;
+  const max = niceMax(Math.max(...data.map((d) => d.y))), iw = W - padL - padR, ih = H - padT - padB;
+  const step = iw / data.length, bw = Math.max(3, Math.min(44, step - 2)), y = (v) => padT + ih - (v / max) * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+  for (let i = 0; i <= 4; i++) { const v = (max / 4) * i, yy = y(v); s += `<line class="gl" x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}"/><text class="ax" x="${padL - 8}" y="${yy + 4}" text-anchor="end">${num(v)}</text>`; }
+  const every = Math.ceil(data.length / Math.max(1, Math.floor(iw / 56)));
+  const peak = data.reduce((m, d, i) => (d.y > data[m].y ? i : m), 0);
+  data.forEach((d, i) => {
+    const x = padL + i * step + (step - bw) / 2, yy = y(d.y), h = Math.max(0, padT + ih - yy), r = Math.min(4, bw / 2, h);
+    if (h > 0) s += `<path d="M${x},${padT + ih} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${padT + ih} Z" fill="${d.color || "var(--s1)"}"/>`;
+    if ((o.labels || i === peak) && d.y) s += `<text class="lbl" x="${x + bw / 2}" y="${yy - 5}" text-anchor="middle">${num(d.y)}</text>`;
+    if (i % every === 0 || data.length <= 12) s += `<text class="ax" x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(d.x)}</text>`;
+    s += `<rect class="hit" data-i="${i}" x="${padL + i * step}" y="${padT}" width="${step}" height="${ih}"/>`;
+  });
+  s += `<line class="base" x1="${padL}" x2="${W - padR}" y1="${padT + ih}" y2="${padT + ih}"/></svg>`;
+  el.innerHTML = s;
+  el.querySelectorAll(".hit").forEach((r) => {
+    const d = data[+r.dataset.i];
+    r.addEventListener("mousemove", (e) => showTip(e, o.tip(d))); r.addEventListener("mouseleave", hideTip);
+    if (o.click) r.addEventListener("click", () => o.click(d));
+  });
+}
+function lineChart(el, pts, o) {
+  if (pts.length < 2) { el.innerHTML = `<p class="muted small">${o.empty}</p>`; return; }
+  const W = Math.max(300, el.clientWidth || 600), H = o.height || 200, padL = 46, padR = 12, padT = 12, padB = 24;
+  const t0 = pts[0].t.getTime(), t1 = pts[pts.length - 1].t.getTime();
+  const lo = Math.min(...pts.map((p) => p.y)), hi = Math.max(...pts.map((p) => p.y));
+  const min = Math.max(0, Math.floor(lo - (hi - lo) * 0.15 - 1)), max = Math.ceil(hi + (hi - lo) * 0.15 + 1);
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const X = (t) => padL + ((t - t0) / (t1 - t0 || 1)) * iw, Y = (v) => padT + ih - ((v - min) / (max - min)) * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+  for (let i = 0; i <= 4; i++) { const v = min + ((max - min) / 4) * i; s += `<line class="gl" x1="${padL}" x2="${W - padR}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${padL - 8}" y="${Y(v) + 4}" text-anchor="end">${num(v)}</text>`; }
+  [pts[0], pts[pts.length - 1]].forEach((p, i) => (s += `<text class="ax" x="${X(p.t.getTime())}" y="${H - 6}" text-anchor="${i ? "end" : "start"}">${fmtDate(p.t)}</text>`));
+  s += `<path d="${pts.map((p, i) => `${i ? "L" : "M"}${X(p.t.getTime())},${Y(p.y)}`).join(" ")}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round"/>`;
+  const lp = pts[pts.length - 1];
+  s += `<circle cx="${X(lp.t.getTime())}" cy="${Y(lp.y)}" r="4.5" fill="var(--s1)" stroke="var(--paper)" stroke-width="2"/>`;
+  s += `<line class="cross gl" y1="${padT}" y2="${padT + ih}" style="display:none;stroke:var(--ink)"/><rect class="hit" x="${padL}" y="${padT}" width="${iw}" height="${ih}"/></svg>`;
+  el.innerHTML = s;
+  const hit = el.querySelector(".hit"), cross = el.querySelector(".cross");
+  hit.addEventListener("mousemove", (e) => {
+    const box = el.querySelector("svg").getBoundingClientRect(), t = t0 + ((e.clientX - box.left) * (W / box.width) - padL) / iw * (t1 - t0);
+    const p = pts.reduce((b, q) => (Math.abs(q.t - t) < Math.abs(b.t - t) ? q : b), pts[0]), x = X(p.t.getTime());
+    cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.style.display = "";
+    showTip(e, `<div class="tt">${fmtWhen(p.t.toISOString())}</div><b>${full(p.y)}</b> followers`);
+  });
+  hit.addEventListener("mouseleave", () => { cross.style.display = "none"; hideTip(); });
+}
+function showTip(e, html) { const t = $("tip"); t.innerHTML = html; t.style.display = "block"; t.style.left = Math.min(innerWidth - t.offsetWidth - 10, e.clientX + 14) + "px"; t.style.top = Math.max(8, e.clientY - t.offsetHeight - 12) + "px"; }
+function hideTip() { $("tip").style.display = "none"; }
+
+/* ---------- images ---------- */
+function renderImages() {
+  if (!LIB) return;
+  const sessions = LIB.sessions.slice().reverse();
+  const scenes = sessions.reduce((t, s) => t + s.jobs.length, 0), imgs = sessions.reduce((t, s) => t + s.images, 0);
+  const used = sessions.reduce((t, s) => t + s.used, 0), waiting = sessions.reduce((t, s) => t + s.waiting, 0), free = scenes - used - waiting;
+  $("libLead").innerHTML = sessions.length
+    ? `You have <b>${full(imgs)} images</b> from ${plural(sessions.length, "Midjourney session")}: ${full(scenes)} prompts with 4 versions each. ${plural(used, "prompt has", "prompts have")} been used in a video${waiting ? `, ${waiting} are in the inbox,` : ""} and <b>${full(free)} are unused</b>. A used prompt can go into a new video with one of its other versions (round 2 of a plan).`
+    : "No Midjourney exports found in midjourney_export/.";
+  const sel = $("lSession");
+  if (sel.options.length !== sessions.length + 1) sel.innerHTML = `<option value="">All sessions</option>` + sessions.map((s) => `<option value="${esc(s.name)}">${esc(s.name.replace("_", " "))}</option>`).join("");
+  $("lShow").innerHTML = [["all", "All"], ["free", "Unused"], ["waiting", "In the inbox"], ["used", "Used"]].map(([k, t]) => `<button class="${ui.lShow === k ? "on" : ""}" onclick="ui.lShow='${k}';renderImages()">${t}</button>`).join("");
+  const q = $("lSearch").value.trim().toLowerCase();
+  let total = 0, html = "";
+  sessions.filter((s) => !sel.value || s.name === sel.value).forEach((s) => {
+    const jobs = s.jobs.filter((j) => { const k = j.used.length ? "used" : j.waiting ? "waiting" : "free"; return (ui.lShow === "all" || ui.lShow === k) && (!q || j.prompt.toLowerCase().includes(q)); });
+    total += jobs.length;
+    if (!jobs.length) return;
+    const n = s.jobs.length;
+    html += `<h2>${esc(s.name.replace("_", " "))} <span class="aside">${n} prompts · ${s.used} used · ${s.waiting} in the inbox · ${n - s.used - s.waiting} unused
+      <span class="meter" title="blue: used, yellow: in the inbox, empty: unused"><i style="width:${100 * s.used / n}%;background:var(--link)"></i><i style="width:${100 * s.waiting / n}%;background:var(--s4)"></i></span></span></h2>
+      <div class="lib">${jobs.map((j) => {
+        const k = j.used.length ? "used" : j.waiting ? "inbox" : "free";
+        const word = k === "used" ? (j.used.length > 1 ? `used ×${j.used.length}` : "used") : k === "inbox" ? "in inbox" : "unused";
+        return `<div class="scene ${k === "used" ? "usedimg" : ""}" title="${esc(j.prompt)}" onclick="openScene('${esc(s.name)}',${j.i})"><img src="${j.thumb}" loading="lazy"><div class="cap"><span class="${k}">${word}</span><span>#${j.i}</span></div></div>`;
+      }).join("")}</div>`;
+  });
+  $("libCount").textContent = `${total} shown`;
+  $("library").innerHTML = html || `<p class="muted">${LIB.error ? esc(LIB.error) : "Nothing matches."}</p>`;
+  $("plans").innerHTML = LIB.plans.map((p, pi) => `<details class="plan" ${pi === LIB.plans.length - 1 ? "open" : ""}><summary>${esc(p.file)} <span class="faint" style="font-weight:400">· ${plural(p.sets.length, "video")} · ${p.sets.filter((x) => x.rounds.length).length} built</span></summary>
+    ${p.note ? `<p class="note" style="margin:8px 0">${esc(p.note)}</p>` : ""}
+    <div class="scroll"><table class="t"><tr><th>#</th><th>Name</th><th>Hook</th><th>Caption</th><th>Sound</th><th class="r">Images</th><th>Built</th></tr>
+    ${p.sets.map((x, i) => `<tr><td class="faint">${i + 1}</td><td>${esc(x.name)}</td><td>${esc(shortHook(x.hook))}</td><td class="muted"><div class="clip" style="max-width:240px">${esc(x.caption)}</div></td>
+      <td style="white-space:nowrap">${x.sound ? sound(x.sound) : "<span class='faint'>random</span>"}</td><td class="r">${x.scenes}</td><td>${x.rounds.length ? `round ${x.rounds.join(", ")}` : "<span class='faint'>not yet</span>"}</td></tr>`).join("")}</table></div></details>`).join("") || `<p class="muted">No plans yet.</p>`;
+  $("inbox").innerHTML = S.inbox.length ? `<table class="t"><tr><th>Folder</th><th class="r">Images</th><th class="r">Clips</th><th>Extra files</th></tr>${S.inbox.map((f) => `<tr><td>${esc(f.name)}</td><td class="r">${f.images}</td><td class="r">${f.videos}</td><td class="muted">${esc(f.overrides.join(", "))}</td></tr>`).join("")}</table>`
+    : `<p class="muted">The inbox is empty: everything has been made into videos. Put a folder of images in inbox/ and the next run turns it into a video.</p>`;
+}
+function openScene(session, i) {
+  const s = LIB.sessions.find((x) => x.name === session), j = s && s.jobs.find((x) => x.i === i); if (!j) return;
+  $("sheet").innerHTML = `<button class="x" onclick="closeModal()" aria-label="Close">×</button><img class="big34" src="${j.thumb}">
+    <div><div class="muted">${esc(session.replace("_", " "))}, prompt #${j.i}</div><h3>${esc(j.prompt || "(no prompt saved)")}</h3>
+      <dl class="kv"><dt>Versions</dt><dd>${j.variants}</dd><dt>In a plan, write</dt><dd><code>s${esc(session.split("_")[1])}:${j.i}</code></dd>
+      <dt>Used</dt><dd>${j.used.length ? plural(j.used.length, "time") : j.waiting ? "in the inbox, waiting for the next run" : "not yet"}</dd></dl>
+      ${j.used.length ? `<table class="t" style="margin-top:14px"><tr><th>Video</th><th>When</th><th></th></tr>${j.used.map((u) => `<tr class="click" onclick="openPost('${esc(u.dir)}')"><td>${esc(shortHook(u.hook))}</td><td class="muted">${fmtWhen(u.scheduled)}</td><td class="r">${st(u.stage)}</td></tr>`).join("")}</table>` : ""}</div>`;
+  $("modal").classList.add("open");
+}
+
+/* ---------- sounds ---------- */
+function renderSounds() {
+  $("soundLead").innerHTML = S.sounds.length ? `${plural(S.sounds.length, "sound")} in the sounds folder. Each video gets one, never the same as the video before, and its images change on the beat.` : "No sounds. Put mp3 files in sounds/.";
+  $("soundRows").innerHTML = S.sounds.map((s) => {
+    const posts = sorted().filter((p) => p.sound === s.name), xs = posts.map(statsFor).filter(Boolean);
+    const avg = xs.length ? xs.reduce((t, a) => t + (a.views || 0), 0) / xs.length : null;
+    const next = posts.find((p) => p.stage === "queue" || p.stage === "scheduled");
+    return `<div class="sndrow"><button class="play" data-src="${s.url}" onclick="playSound(this)" aria-label="Play ${esc(s.name)}">▶</button>
+      <div><div style="font-weight:600">${sound(s.name)}</div><div class="muted small">${s.bpm ? s.bpm + " beats a minute" : "tempo unknown"} · ${s.duration ? Math.round(s.duration) + " seconds" : ""}</div></div>
+      <div class="wave" title="How loud the sound is from start to end">${(s.peaks || []).map((v) => `<i style="height:${Math.max(4, Math.round(v * 100))}%;background:${soundColor[s.name]}"></i>`).join("")}</div>
+      <div class="use small"><div>${plural(s.upcoming, "video")} coming up · ${s.posted} posted</div><div class="muted">${avg != null ? `${full(avg)} views on average` : "no stats yet"}</div>
+        ${next ? `<div class="muted">next: ${esc(shortHook(next.hook))}</div>` : ""}</div></div>`;
+  }).join("");
+}
+
+/* ---------- words ---------- */
+function renderWords() {
+  const q = $("wSearch").value.trim().toLowerCase();
+  const list = sorted().filter((p) => !q || (p.hook + " " + p.caption + " " + p.hashtags.join(" ")).toLowerCase().includes(q));
+  $("wCount").textContent = `${plural(list.length, "video")}, soonest first`;
+  $("wTable").innerHTML = `<tr><th>When</th><th>Hook</th><th>Caption</th><th>Hashtags</th><th>Sound</th><th></th></tr>` +
+    list.map((p) => `<tr class="click" onclick="openPost('${esc(p.dir)}')"><td class="muted" style="white-space:nowrap">${fmtWhen(p.scheduled)}</td><td>${esc(shortHook(p.hook))}</td>
+      <td><div class="clip" style="max-width:280px">${esc(p.caption)}</div></td><td class="tags"><div class="clip" style="max-width:220px">${esc(allTags(p))}</div></td><td style="white-space:nowrap">${sound(p.sound)}</td><td class="r">${st(p.stage)}</td></tr>`).join("");
+  const uh = new Set(S.hooks.used || []), uc = new Set(S.captions.used || []);
+  $("hookPool").innerHTML = S.hooks.list.map((h) => `<div><span>${esc(h)}</span>${uh.has(h) ? `<span class="faint">used recently</span>` : ""}</div>`).join("") || `<p class="muted">hooks.txt is empty.</p>`;
+  $("capPool").innerHTML = S.captions.list.map((h) => `<div><span>${esc(h)}</span>${uc.has(h) ? `<span class="faint">used recently</span>` : ""}</div>`).join("") || `<p class="muted">captions.txt is empty.</p>`;
+  const c = S.config;
+  $("hashtags").innerHTML = `<dl class="kv" style="max-width:860px"><dt>On every video</dt><dd class="tags">${esc((c.always_hashtags || []).join(" "))}${c.ai_hashtag ? " " + esc(c.ai_hashtag) : ""}</dd>
+    <dt>Plus ${c.extra_hashtags_per_post} of these</dt><dd><span class="tags">${esc((c.extra_hashtags || []).join(" "))}</span> <span class="muted">(picked at random for each video)</span></dd>
+    <dt>AI label</dt><dd>${c.is_aigc ? "TikTok's “AI-generated” label is added to every video." : "off"}</dd></dl>`;
+}
+
+/* ---------- how it runs ---------- */
+const SETTINGS = {
+  post_times: "Times a video goes out each day", push_ahead_days: "How many days before its time a video is uploaded to Zernio",
+  slideshow_format: "“video” turns each set of images into a video with your sound", slides_per_post: "Images per video when the inbox has loose images",
+  min_slides: "Fewest loose images needed to make a video", slide_seconds: "Seconds each image stays on screen (moved to the nearest beat)",
+  hook_seconds: "Seconds the first image, with the hook, stays on screen", slide_zoom: "How far each image zooms in or out (0.03 = 3%)",
+  fade_out: "Seconds of fade to black at the end", fill: "“crop” fills the screen; “blur” shows the whole image on blurred bands",
+  fps: "Frames per second of the videos", audio_lufs: "Loudness of the sound (TikTok uses about -14)", sounds_dir: "Folder with your sounds",
+  hook_on_cover: "Put a hook on the first image", hook_on_video: "Put a hook on video clips", hook_y: "Where the hook sits (0 = top, 0.5 = middle, 1 = bottom)",
+  hook_font_size: "Hook text size", hook_margin: "Space left and right of the hook", font: "Font file for the hook", font_weight: "Font weight",
+  text_stroke: "Thin outline around the hook letters", text_shadow: "Soft shadow behind the hook (0 = none)", film_grade: "Film look on the images (0 = off, 1 = strong)",
+  jpeg_quality: "Image quality", always_hashtags: "Hashtags on every video", extra_hashtags: "Hashtags picked from at random", extra_hashtags_per_post: "How many random hashtags per video",
+  poster: "Posting service", zernio_account_id: "Which Zernio account to post to (empty = the only one)", uploadpost_user: "Upload-Post profile (if you use Upload-Post)",
+  privacy_level: "Who can see new videos", is_aigc: "Add TikTok's AI-generated label", ai_hashtag: "Hashtag added to say it's AI art", auto_add_music: "Let TikTok add music to photo slideshows",
+  min_lead_minutes: "A video is never scheduled sooner than this many minutes from now", low_stock_days: "Warn when fewer days of videos than this are left",
+  ai_label_reminder: "Remind about the AI label in manual mode", music_volume: "Volume of TikTok library music (photo slideshows)",
+};
+const runWhen = (iso, raw) => { const d = parse(iso); return d ? `${dayWords(d)} at ${hm(d)}` : esc(raw || "unknown"); };
+const RESULT = { "0": "finished without problems", "1": "ended with an error", "267009": "is running right now", "267011": "has not run yet", "267014": "was stopped" };
+function renderRuns() {
+  const t = S.task || {}, c = S.config, svc = esc(cap1(c.poster));
+  $("taskLead").innerHTML = !t.supported ? "Automatic runs are only checked on Windows here. On a Mac or Linux, run <code>python fable.py auto</code> from cron."
+    : !t.registered ? "Automatic posting is <b>off</b>. Run <code>setup_daily_task.ps1</code> once to turn it on."
+    : `Automatic posting is <b>on</b>. Windows runs it every day at 09:00 and 21:00, or as soon as the computer is on if it was off then. The next run is <b>${runWhen(t.next_iso, t.next_run)}</b>. ${t.last_iso ? `The last run, ${runWhen(t.last_iso, t.last_run)}, ${RESULT[t.last_result] || "ended with code " + esc(t.last_result)}.` : "It has not run yet."}`;
+  $("steps").innerHTML = [
+    `<b>Make videos.</b> Each folder in <code>inbox/</code> becomes one video: its images, a hook on the first image (from <code>hook.txt</code>), a caption (<code>caption.txt</code>) and a sound (<code>sound.txt</code>, or a different one each time). The video is saved in <code>queue/</code>.`,
+    `<b>Upload.</b> Videos due in the next ${plural(c.push_ahead_days, "day")} are uploaded to ${svc} with their time and moved to <code>scheduled/</code>. Videos further out stay on this computer, so you can still change or delete them.`,
+    `<b>${svc} posts them</b> to TikTok at their time (${esc(c.post_times.join(" and "))}), even when this computer is off.`,
+    `<b>Check.</b> The run asks ${svc} which videos went live, saves their TikTok links and moves them to <code>posted/</code>. A refused video goes to <code>failed/</code> with the reason.`,
+    `Two runs never happen at once: if one finds another already busy, it skips and tries next time.`,
+  ].map((x) => `<li>${x}</li>`).join("");
+  $("logTabs").innerHTML = S.logs.map((n) => `<button class="${n === (logName || S.logs[0]) ? "on" : ""}" onclick="logName='${esc(n)}';loadLog()">${esc(n)}</button>`).join("");
+  $("config").innerHTML = `<tr><th>Setting</th><th>Value</th><th>What it does</th></tr>` + Object.entries(c).map(([k, v]) =>
+    `<tr><td><code>${esc(k)}</code></td><td>${esc(Array.isArray(v) ? v.join(", ") : v && typeof v === "object" ? JSON.stringify(v) : v === "" ? "(empty)" : String(v))}</td><td class="muted">${esc(SETTINGS[k] || "")}</td></tr>`).join("");
+}
+async function loadLog() {
+  if (!S || !S.logs.length) { $("logView").textContent = "No logs yet. The automatic runs write logs/auto.log."; return; }
+  const name = logName || S.logs[0];
+  const r = await fetch("/api/log/" + encodeURIComponent(name)).then((x) => x.json()).catch(() => ({ lines: ["Could not read the log."] }));
+  const el = $("logView"), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+  el.innerHTML = (r.lines || []).map((l) => {
+    const c = /^=====/.test(l) ? "h" : /FAILED|CRASHED|Traceback|Error/.test(l) ? "e" : /scheduled .* via|^\s*\+ |^\s*posted /.test(l) ? "ok" : "";
+    return c ? `<span class="${c}">${esc(l)}</span>` : esc(l);
+  }).join("\n");
+  if (atEnd || !el.dataset.seen) { el.scrollTop = el.scrollHeight; el.dataset.seen = 1; }
+  document.querySelectorAll("#logTabs button").forEach((b) => b.classList.toggle("on", b.textContent === name));
+}
+
+/* ---------- video details ---------- */
+function openPost(dir) {
+  const p = S.posts.find((x) => x.dir === dir); if (!p) return;
+  const ls = liveStatus(p), a = statsFor(p), url = p.url || (a && a.url) || (ls && ls.url), tags = allTags(p);
+  const where = { queue: `Saved on this computer in queue/. It is uploaded to Zernio ${S.config.push_ahead_days} days before its time.`, scheduled: "Zernio posts it at its time, even if this computer is off.", posted: "Live on TikTok.", failed: "Refused.", removed: "Taken down." }[p.stage];
+  $("sheet").innerHTML = `<button class="x" onclick="closeModal()" aria-label="Close">×</button>
+    <div class="phone">${p.video ? `<video src="${p.video}" poster="${p.thumb}" controls autoplay loop playsinline></video>` : `<img src="${p.images[0] || p.thumb}">`}</div>
+    <div><div class="muted">${fmtWhen(p.posted || p.scheduled)} · ${rel(p.posted || p.scheduled)}</div>
+      <h3>${esc(p.hook || "(no hook)")}</h3>
+      <dl class="kv">
+        <dt>Status</dt><dd>${st(p.stage)} <span class="muted small">${where}</span></dd>
+        ${a ? `<dt>Stats</dt><dd>${full(a.views)} views · ${full(a.likes)} likes · ${full(a.comments)} comments · ${full(a.shares)} shares</dd>` : ""}
+        <dt>Sound</dt><dd>${sound(p.sound)} ${p.sound ? `<button class="btn" style="padding:1px 8px;margin-left:6px" data-src="/sound/${encodeURIComponent(p.sound)}" onclick="playSound(this)">▶</button>` : ""}</dd>
+        <dt>Images</dt><dd>${p.sources}</dd>
+        ${p.upload && p.upload.post_id ? `<dt>Zernio</dt><dd>uploaded ${esc(fmtWhen(p.upload.sent))}${ls ? `, status “${esc(ls.zernio)}”` : ""}</dd>` : ""}
+        ${p.error || (ls && ls.error) ? `<dt>Error</dt><dd style="color:var(--bad)">${esc(p.error || ls.error)}</dd>` : ""}
+        ${p.removed ? `<dt>Note</dt><dd>${esc(p.removed)}</dd>` : ""}
+        <dt>Folder</dt><dd class="muted small">${esc(p.stage === "removed" ? "posted" : p.stage)}/${esc(p.dir)}</dd>
+      </dl>
+      <div class="capbox">${esc(p.caption)}\n<span class="tags">${esc(tags)}</span></div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="copyText(this, ${esc(JSON.stringify(p.caption + "\n\n" + tags))})">Copy caption</button>
+        ${url && p.stage !== "removed" ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">Open on TikTok</a>` : ""}</div>
+      ${p.images.length > 1 ? `<div class="slides">${p.images.map((u) => `<img src="${u}" loading="lazy">`).join("")}</div>` : ""}
+    </div>`;
+  $("modal").classList.add("open");
+}
+function closeModal() { $("modal").classList.remove("open"); $("sheet").innerHTML = ""; }
+$("modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+/* ---------- misc ---------- */
+function toggleMute(btn) { const v = btn.parentElement.querySelector("video"); v.muted = !v.muted; btn.textContent = v.muted ? "sound off" : "sound on"; }
+let playing = null;
+function playSound(btn) {
+  const a = $("audio");
+  if (playing === btn && !a.paused) { a.pause(); btn.textContent = "▶"; playing = null; return; }
+  if (playing) playing.textContent = "▶";
+  a.src = btn.dataset.src; a.play(); btn.textContent = "❚❚"; playing = btn;
+  a.onended = () => { btn.textContent = "▶"; playing = null; };
+}
+function copyText(btn, text) { navigator.clipboard.writeText(text).then(() => { btn.textContent = "Copied"; setTimeout(() => (btn.textContent = "Copy caption"), 1500); }); }
+function tick() { document.querySelectorAll("[data-cd]").forEach((el) => (el.textContent = countdown(el.dataset.cd))); }
+const lastHTML = {};
+function setIfChanged(id, html) { if (lastHTML[id] !== html) { lastHTML[id] = html; $(id).innerHTML = html; } }
+
+["fSearch", "fSound", "fStage"].forEach((id) => $(id).addEventListener("input", () => S && renderSchedule()));
+["pSearch", "pSound", "pSort"].forEach((id) => $(id).addEventListener("input", () => S && renderVideos()));
+["lSearch", "lSession"].forEach((id) => $(id).addEventListener("input", () => LIB && renderImages()));
+$("wSearch").addEventListener("input", () => S && renderWords());
+$("btnRefresh").onclick = async () => { const b = $("btnRefresh"); b.disabled = true; b.textContent = "Refreshing…"; try { LIB = null; await load(true); } finally { b.disabled = false; b.textContent = "Refresh"; } };
+$("btnSync").onclick = async () => {
+  const b = $("btnSync"); b.disabled = true; b.textContent = "Checking…";
+  try {
+    const r = await fetch("/api/sync", { method: "POST" }).then((x) => x.json());
+    await load(true);
+    if (page !== "today") location.hash = "#today";
+    $("msgs").innerHTML = `<div class="msg">${esc(r.output || r.error)}</div>`;
+    setTimeout(() => ($("msgs").innerHTML = ""), 20000);
+  } finally { b.disabled = false; b.textContent = "Check what went live"; }
+};
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => page === "stats" && render(), 150); });
+setInterval(tick, 1000);
+setInterval(() => load(false), 30000);
+setInterval(() => load(true), 5 * 60000);
+route();
+load(false);
+</script>
+</body>
+</html>

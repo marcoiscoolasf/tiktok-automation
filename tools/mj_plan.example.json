@@ -1,0 +1,33 @@
+{
+ "prefix": "s1-",
+ "note": "Copy this file, then point the sources at your own surveyed exports. Scenes are <source>:<job number> from the contact sheets that tools/mj_survey.py draws. Each set becomes one video.",
+ "sources": {
+  "s1": {
+   "export": "midjourney_export/session_1",
+   "jobs_file": "midjourney_export/_review1/jobs.json"
+  },
+  "s2": {
+   "export": "midjourney_export/session_2",
+   "jobs_file": "midjourney_export/_review2/jobs.json"
+  }
+ },
+ "excluded": {
+  "scenes": ["s1:7"],
+  "why": "scenes listed here are never used, e.g. a recognisable character"
+ },
+ "sets": [
+  {
+   "name": "monday-morning",
+   "hook": "how it feels during a Monday morning >>",
+   "caption": "would you survive a day down here?",
+   "sound": "audio1.mp3",
+   "scenes": ["s1:3", "s1:12", "s2:5", "s1:20", "s2:9"]
+  },
+  {
+   "name": "christmas-eve",
+   "hook": "how it feels during Christmas Eve >>",
+   "caption": "the whole party made it home for the holidays",
+   "scenes": ["s2:0", "s2:14", "s1:31", "s2:22", "s1:40", "s2:17"]
+  }
+ ]
+}

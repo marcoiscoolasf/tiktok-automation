@@ -1,0 +1,49 @@
+{
+  "slides_per_post": 5,
+  "min_slides": 3,
+  "post_times": [
+    "12:00",
+    "19:00"
+  ],
+  "hook_on_cover": true,
+  "hook_on_video": true,
+  "hook_y": 0.5,
+  "hook_font_size": 68,
+  "hook_margin": 110,
+  "font": "fonts/TikTokSans.ttf",
+  "font_weight": "SemiBold",
+  "film_grade": 0.25,
+  "jpeg_quality": 92,
+  "always_hashtags": [
+    "#darkfantasy",
+    "#fantasy",
+    "#fyp"
+  ],
+  "extra_hashtags": [
+    "#80sfantasy",
+    "#fantasyart",
+    "#medievalfantasy",
+    "#darkfantasyart",
+    "#fantasyaesthetic",
+    "#retrofantasy",
+    "#80saesthetic",
+    "#fantasyworld",
+    "#medieval",
+    "#knight",
+    "#fantasymovie",
+    "#highfantasy",
+    "#foryou"
+  ],
+  "extra_hashtags_per_post": 3,
+  "poster": "zernio",
+  "zernio_account_id": "",
+  "uploadpost_user": "",
+  "privacy_level": "PUBLIC_TO_EVERYONE",
+  "is_aigc": true,
+  "ai_hashtag": "#aiart",
+  "auto_add_music": true,
+  "push_ahead_days": 5,
+  "min_lead_minutes": 20,
+  "low_stock_days": 2,
+  "ai_label_reminder": true
+}
