@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""fablevibez post factory.
+"""Beatslide: folders of images in, beat-synced TikTok slideshows out, posted on a schedule.
 
-Drop images or clips into ./inbox, run `python fable.py build`, and get
+Drop images or clips into ./inbox, run `python beatslide.py build`, and get
 ready-to-post TikTok posts (9:16 slides or video + caption + hashtags) in ./queue,
 each with a scheduled slot.
 
@@ -12,6 +12,7 @@ daily Windows task.
 Manual fallback: `next` opens the next post and copies its caption, `done` moves it to ./posted.
 """
 import argparse
+import io
 import json
 import os
 import random
@@ -62,7 +63,7 @@ DEFAULT_CONFIG = {
     "text_shadow": 0.55,             # soft drop-shadow opacity, 0 = none
     "film_grade": 0.6,
     "jpeg_quality": 92,
-    "always_hashtags": ["#darkfantasy", "#fantasy", "#fyp"],
+    "always_hashtags": ["#fyp"],
     "extra_hashtags": [],
     "extra_hashtags_per_post": 3,
     "ai_label_reminder": True,
@@ -89,7 +90,9 @@ DEFAULT_CONFIG = {
     "audio_lufs": -14,
     "push_ahead_days": 5,
     "min_lead_minutes": 20,
-    "low_stock_days": 2,
+    "low_stock_days": 7,    # warn this many days before the videos run out (new images take time)
+    "notify": True,         # Windows notification when an automatic run needs you
+    "task_name": "Beatslide auto-post",  # the Windows task setup_daily_task.ps1 registers
 }
 
 
@@ -113,7 +116,10 @@ def save_state(state):
 
 def read_lines(path):
     if not path.exists():
-        return []
+        # hooks.txt / captions.txt are yours; until you make them, the examples are used
+        path = path.with_name(f"{path.stem}.example{path.suffix}")
+        if not path.exists():
+            return []
     return [l.strip() for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
@@ -369,6 +375,9 @@ def build_video(src, out_dir, hook, cfg, sound=None):
 # ---------------------------------------------------------------- sounds and slideshow videos
 AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"}
 _BEATS = {}
+# The onset envelope peaks before the sound it marks (its frames reach ahead of their start
+# time): measured on click tracks at 66-160 bpm, beats come out 64 ms early, so add it back.
+ONSET_DELAY = 0.064
 
 
 def sound_pool(cfg):
@@ -426,8 +435,25 @@ def beat_info(path):
     ok = (bpm >= 60) & (bpm <= 180)
     weight = np.exp(-0.5 * (np.log2(bpm / 110) / 0.9) ** 2)
     lag = int(lags[ok][np.argmax((ac * weight)[ok])])
-    phase = max(range(lag), key=lambda o: env[o::lag].sum())
-    _BEATS[key] = (60 * fps / lag, phase / fps, len(y) / sr)
+    # A whole-frame lag only gives the tempo in ~2% steps (enough to drift a quarter second
+    # off the beat in 15 s): read the peak at later multiples of the period instead, with
+    # parabolic interpolation, from the autocorrelation scaled for its shrinking overlap.
+    acu = ac / np.maximum(len(env) - lags, 1)
+    period = float(lag)
+    for m in (2, 4, 8, 16):
+        c = int(round(m * period))
+        if c + 3 >= 0.6 * len(acu):
+            break
+        j = c - 2 + int(np.argmax(acu[c - 2:c + 3]))
+        a, b, d = acu[j - 1], acu[j], acu[j + 1]
+        den = a - 2 * b + d
+        period = (j + (0.5 * (a - d) / den if den < 0 else 0.0)) / m
+    # first beat: the offset (in quarter frames) whose comb of beats collects the most onset strength
+    t = np.arange(len(env))
+    offsets = np.arange(0, period, 0.25)
+    phase = offsets[int(np.argmax([np.interp(np.arange(o, len(env) - 1, period), t, env).sum() for o in offsets]))]
+    first = phase / fps + ONSET_DELAY
+    _BEATS[key] = (60 * fps / period, first, len(y) / sr)
     return _BEATS[key]
 
 
@@ -495,6 +521,7 @@ def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
     except BrokenPipeError:
         pass
     err = proc.stderr.read().decode(errors="replace")
+    proc.stderr.close()
     if proc.wait() != 0:
         raise RuntimeError(err.strip()[-600:] or "ffmpeg failed")
     return ["video.mp4"]
@@ -684,7 +711,7 @@ def cmd_build(args):
         else:
             print(f"  left {folder.name} in inbox because a post from it failed")
     if not args.dry_run:
-        print(f"\n{made} post(s) queued. `python fable.py push` schedules them on TikTok.")
+        print(f"\n{made} post(s) queued. `python beatslide.py push` schedules them on TikTok.")
 
 
 def find_source(name):
@@ -1342,13 +1369,58 @@ class Tee:
             s.flush()
 
 
+def notify(title, message, cfg):
+    """Show a Windows notification, so a problem in an unattended run gets seen. Returns False
+    where none can be shown (other systems, "notify" off in config.json, or an error)."""
+    if os.name != "nt" or not cfg.get("notify", True):
+        return False
+    from xml.sax.saxutils import escape
+    xml = (f'<toast><visual><binding template="ToastGeneric"><text>{escape(title)}</text>'
+           f'<text>{escape(message)}</text></binding></visual></toast>')
+    script = (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; "
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null; "
+        "$x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml($env:BEATSLIDE_TOAST); "
+        r"$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'; "
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show("
+        "[Windows.UI.Notifications.ToastNotification]::new($x))"
+    )
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                           env=dict(os.environ, BEATSLIDE_TOAST=xml), capture_output=True, text=True,
+                           timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def send_alerts(alerts, cfg):
+    """alerts: (kind, message) pairs. Crashes and refused videos always alert; running low
+    alerts at most once a day."""
+    if not alerts:
+        return
+    state = load_state()
+    sent = state.setdefault("alerted", {})
+    today = datetime.now().date().isoformat()
+    for kind, message in alerts:
+        if kind == "low" and sent.get("low") == today:
+            continue
+        shown = notify("Post factory", message, cfg)
+        if shown:
+            sent[kind] = today
+        print(f"alert {'shown' if shown else 'not shown'}: {message}")
+    save_state(state)
+
+
 def cmd_auto(_args):
-    """What the daily Windows task runs: build, push, sync, then report stock."""
+    """What the daily Windows task runs: build, push, sync, then report stock. Anything that
+    needs the user (a crash, a refused video, running low) also pops up a notification."""
     cfg = load_config()
     LOGS.mkdir(exist_ok=True)
+    run, alerts = io.StringIO(), []
     with open(LOGS / "auto.log", "a", encoding="utf-8") as log:
         real_stdout = sys.stdout
-        sys.stdout = Tee(real_stdout, log)
+        sys.stdout = Tee(real_stdout, log, run)
         try:
             print(f"\n===== {datetime.now():%Y-%m-%d %H:%M} =====")
             cmd_build(argparse.Namespace(all=False, dry_run=False))
@@ -1358,13 +1430,20 @@ def cmd_auto(_args):
             print(f"{n} upcoming post(s)" + (f", content lasts until {last:%a %d %b %H:%M}" if last else ""))
             if low:
                 print(f"LOW STOCK: less than {cfg['low_stock_days']} day(s) of posts left. Add files to inbox/.")
+                alerts.append(("low", (f"Your videos run out on {last:%A %d %B}." if last else "There are no videos left.")
+                               + " Add images to the inbox."))
+            failed = [line.strip() for line in run.getvalue().splitlines() if "FAILED" in line]
+            if failed:
+                alerts.append(("failed", f"{len(failed)} video(s) failed. {failed[0][:160]}"))
             return code
         except Exception:
             # pythonw has no console, so a crash would vanish: put the traceback in the log.
             import traceback
             print("CRASHED:\n" + traceback.format_exc())
+            alerts.append(("crash", "The automatic run crashed. The reason is in logs/auto.log."))
             return 1
         finally:
+            send_alerts(alerts, cfg)
             sys.stdout = real_stdout
 
 
@@ -1389,7 +1468,7 @@ def cmd_next(args):
     cfg = load_config()
     posts = queued_posts()
     if not posts:
-        print("Queue is empty. Add to inbox and run `python fable.py build`.")
+        print("Queue is empty. Add to inbox and run `python beatslide.py build`.")
         return
     p = posts[0]
     caption = (p["_dir"] / "caption.txt").read_text(encoding="utf-8").strip()
@@ -1407,7 +1486,7 @@ def cmd_next(args):
     print("  - Paste the caption, then add a sound in TikTok")
     if cfg["ai_label_reminder"]:
         print("  - Turn on 'AI-generated content' (More options) if the images are AI")
-    print("  - Then run: python fable.py done")
+    print("  - Then run: python beatslide.py done")
     if not args.no_open:
         os.startfile(p["_dir"])
 
@@ -1436,10 +1515,10 @@ WRITERS = {"build", "restyle", "reschedule", "push", "sync", "auto", "done"}
 
 
 class run_lock:
-    """An OS file lock on .fable.lock: freed by the OS even if the process dies, so it never goes stale."""
+    """An OS file lock on .beatslide.lock: freed by the OS even if the process dies, so it never goes stale."""
 
     def __enter__(self):
-        self.f = open(ROOT / ".fable.lock", "a+")
+        self.f = open(ROOT / ".beatslide.lock", "a+")
         try:
             if os.name == "nt":
                 import msvcrt
@@ -1460,7 +1539,7 @@ class run_lock:
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    ap = argparse.ArgumentParser(description="fablevibez TikTok post factory")
+    ap = argparse.ArgumentParser(description="Beatslide: beat-synced TikTok slideshows, posted on a schedule")
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build", help="turn inbox files into queued posts")
     b.add_argument("--all", action="store_true", help="also post leftover images below min_slides")
@@ -1490,7 +1569,7 @@ def main():
     if args.cmd in WRITERS:
         with run_lock() as free:
             if not free:
-                msg = f"Another fable.py {'/'.join(sorted(WRITERS))} run is busy; try again when it ends."
+                msg = f"Another beatslide.py {'/'.join(sorted(WRITERS))} run is busy; try again when it ends."
                 if args.cmd == "auto":  # the scheduled task: note it in the log and try next time
                     LOGS.mkdir(exist_ok=True)
                     with open(LOGS / "auto.log", "a", encoding="utf-8") as log:

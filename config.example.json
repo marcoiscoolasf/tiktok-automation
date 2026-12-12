@@ -1,0 +1,33 @@
+{
+  "post_times": [
+    "12:00",
+    "19:00"
+  ],
+  "push_ahead_days": 5,
+  "slides_per_post": 5,
+  "slide_seconds": 2.2,
+  "hook_seconds": 2.0,
+  "slide_zoom": 0.03,
+  "fade_out": 1.2,
+  "fill": "crop",
+  "hook_y": 0.5,
+  "film_grade": 0.25,
+  "always_hashtags": [
+    "#fyp"
+  ],
+  "extra_hashtags": [
+    "#aesthetic",
+    "#art",
+    "#vibes",
+    "#foryou",
+    "#slideshow"
+  ],
+  "extra_hashtags_per_post": 2,
+  "poster": "zernio",
+  "zernio_account_id": "",
+  "privacy_level": "SELF_ONLY",
+  "is_aigc": true,
+  "ai_hashtag": "#aiart",
+  "low_stock_days": 7,
+  "notify": true
+}

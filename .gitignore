@@ -3,7 +3,10 @@
 .env.*
 !.env.example
 
-# your content and run data
+# your content, settings and run data (the *.example files show the format)
+config.json
+hooks.txt
+captions.txt
 inbox/
 queue/
 scheduled/
@@ -26,7 +29,7 @@ samples/
 
 # dashboard thumbnails
 .cache/
-.fable.lock
+.beatslide.lock
 
 # local tooling and scratch renders
 .claude/

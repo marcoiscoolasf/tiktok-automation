@@ -1,4 +1,4 @@
-"""Local dashboard for the post factory: `python fable.py dashboard`.
+"""Beatslide's local dashboard: `python beatslide.py dashboard`.
 
 Serves one page on http://127.0.0.1:<port> that shows everything the pipeline knows:
 queue, schedule, what is on TikTok, what went live, sounds, inbox, the Midjourney library,
@@ -23,7 +23,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
-TASK_NAME = "fablevibez auto-post"
 
 
 def win_time(s):
@@ -60,15 +59,15 @@ def win_time(s):
 
 
 class Dashboard:
-    def __init__(self, fable):
-        self.f = fable
-        self.stages = {"queue": fable.QUEUE, "scheduled": fable.SCHEDULED,
-                       "posted": fable.POSTED, "failed": fable.FAILED}
-        self.thumbs = fable.ROOT / ".cache" / "thumbs"
+    def __init__(self, app):
+        self.f = app
+        self.stages = {"queue": app.QUEUE, "scheduled": app.SCHEDULED,
+                       "posted": app.POSTED, "failed": app.FAILED}
+        self.thumbs = app.ROOT / ".cache" / "thumbs"
         self._live = (0.0, None)
         self._lock = threading.Lock()
         self._lib = {}  # session dir -> (jobs.json mtime, jobs with full prompts)
-        self.history = fable.ROOT / ".cache" / "account_history.json"
+        self.history = app.ROOT / ".cache" / "account_history.json"
 
     # ------------------------------------------------------------ local state
     def post_json(self, p, stage):
@@ -95,7 +94,8 @@ class Dashboard:
         if sys.platform != "win32":
             return {"supported": False}
         try:
-            r = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST", "/V"],
+            name = self.f.load_config().get("task_name") or "Beatslide auto-post"
+            r = subprocess.run(["schtasks", "/Query", "/TN", name, "/FO", "LIST", "/V"],
                                capture_output=True, text=True, timeout=10)
         except Exception as e:
             return {"supported": True, "registered": False, "error": str(e)}
@@ -462,7 +462,7 @@ class Dashboard:
 
 def make_handler(dash):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "fablevibez-dashboard"
+        server_version = "beatslide-dashboard"
 
         def log_message(self, *_):
             pass
@@ -577,8 +577,8 @@ def make_handler(dash):
     return Handler
 
 
-def run(fable, port=8765, open_browser=True):
-    dash = Dashboard(fable)
+def run(app, port=8765, open_browser=True):
+    dash = Dashboard(app)
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(dash))
     threading.Thread(target=dash.warm_library, daemon=True).start()
     url = f"http://127.0.0.1:{port}/"

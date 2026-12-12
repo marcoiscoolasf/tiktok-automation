@@ -1,1 +1,1 @@
-"""Local dashboard: python fable.py dashboard"""
+"""Beatslide's local dashboard: python beatslide.py dashboard"""
