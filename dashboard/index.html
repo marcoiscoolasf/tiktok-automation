@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Post factory</title>
+<script>
+  (function () {
+    var saved = localStorage.getItem("theme");
+    document.documentElement.dataset.theme = saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  })();
+</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 fill=%22%231b1b1b%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2219%22 text-anchor=%22middle%22 fill=%22%23f7f5f0%22 font-family=%22Georgia%22%3Ef%3C/text%3E%3C/svg%3E">
 <style>
 :root {
@@ -12,8 +18,18 @@
   --ok: #1d7a3e; --ok-bg: #e3f1e6; --warn: #8a5a00; --warn-bg: #fbf0d9; --bad: #b42318; --bad-bg: #fbe6e3;
   /* chart series: validated categorical order, light steps */
   --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
-  --grid: #e7e3da;
+  --grid: #e7e3da; --base: #1b1b1b; --hover: rgba(0,0,0,.04); --overlay: rgba(20,18,14,.55); --shadow: rgba(0,0,0,.08);
   --serif: Georgia, "Times New Roman", serif;
+  color-scheme: light;
+}
+/* dark: the same plain layout on warm near-black; chart hues are the validated dark steps */
+:root[data-theme="dark"] {
+  --paper: #161513; --white: #1f1e1b; --ink: #ece8df; --muted: #a8a399; --faint: #7f7a71;
+  --rule: #34312c; --soft: #282622; --link: #8db1ff;
+  --ok: #53c556; --ok-bg: #17271a; --warn: #e3a83c; --warn-bg: #2c2414; --bad: #f07b7b; --bad-bg: #321a19;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  --grid: #2c2a26; --base: #5a564f; --hover: rgba(255,255,255,.05); --overlay: rgba(0,0,0,.72); --shadow: rgba(0,0,0,.4);
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
@@ -139,11 +155,11 @@ table.t img.th { width: 27px; height: 48px; object-fit: cover; display: block; b
 .chart svg { display: block; width: 100%; overflow: visible; }
 .chart .ax { fill: var(--faint); font-size: 11px; font-family: system-ui, sans-serif; }
 .chart .gl { stroke: var(--grid); stroke-width: 1; }
-.chart .base { stroke: var(--ink); stroke-width: 1; }
+.chart .base { stroke: var(--base); stroke-width: 1; }
 .chart .hit { fill: transparent; cursor: pointer; }
-.chart .hit:hover { fill: rgba(0,0,0,.04); }
+.chart .hit:hover { fill: var(--hover); }
 .chart .lbl { fill: var(--ink); font-size: 11.5px; font-weight: 600; font-family: system-ui, sans-serif; }
-.tip { position: fixed; pointer-events: none; background: var(--white); border: 1px solid var(--ink); padding: 8px 10px; font-size: 13px; z-index: 80; max-width: 300px; display: none; box-shadow: 3px 3px 0 rgba(0,0,0,.08); }
+.tip { position: fixed; pointer-events: none; background: var(--white); border: 1px solid var(--ink); padding: 8px 10px; font-size: 13px; z-index: 80; max-width: 300px; display: none; box-shadow: 3px 3px 0 var(--shadow); }
 .tip .tt { color: var(--muted); font-size: 12px; margin-bottom: 3px; }
 
 /* images library */
@@ -174,9 +190,9 @@ pre.log { background: var(--white); border: 1px solid var(--rule); padding: 12px
 pre.log .h { font-weight: 700; } pre.log .e { color: var(--bad); } pre.log .ok { color: var(--ok); }
 
 /* modal */
-.modal { position: fixed; inset: 0; background: rgba(20,18,14,.55); display: none; align-items: center; justify-content: center; padding: 24px; z-index: 60; }
+.modal { position: fixed; inset: 0; background: var(--overlay); display: none; align-items: center; justify-content: center; padding: 24px; z-index: 60; }
 .modal.open { display: flex; }
-.sheet { background: var(--paper); border: 1px solid var(--ink); max-width: 940px; width: 100%; max-height: 92vh; overflow: auto; display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 26px; padding: 26px; position: relative; }
+.sheet { background: var(--paper); border: 1px solid var(--rule); max-width: 940px; width: 100%; max-height: 92vh; overflow: auto; display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 26px; padding: 26px; position: relative; }
 .sheet .phone { width: 290px; }
 .sheet .x { position: absolute; top: 10px; right: 12px; background: none; border: 0; font-size: 22px; cursor: pointer; line-height: 1; }
 .sheet h3 { font-family: var(--serif); font-weight: 400; font-size: 24px; line-height: 1.3; margin: 6px 30px 12px 0; }
@@ -195,7 +211,7 @@ pre.log .h { font-weight: 700; } pre.log .e { color: var(--bad); } pre.log .ok {
     <div class="masthead">
       <div class="name">Post factory</div>
       <div class="acct" id="acct">loading account…</div>
-      <div class="tools"><span id="updated"></span><button class="linkbtn" id="btnRefresh">Refresh</button><button class="linkbtn" id="btnSync" title="Ask Zernio which uploaded videos have gone live, and record them">Check what went live</button></div>
+      <div class="tools"><span id="updated"></span><button class="linkbtn" id="btnTheme"></button><button class="linkbtn" id="btnRefresh">Refresh</button><button class="linkbtn" id="btnSync" title="Ask Zernio which uploaded videos have gone live, and record them">Check what went live</button></div>
     </div>
     <nav id="nav"></nav>
   </header>
@@ -839,6 +855,16 @@ $("btnSync").onclick = async () => {
     setTimeout(() => ($("msgs").innerHTML = ""), 20000);
   } finally { b.disabled = false; b.textContent = "Check what went live"; }
 };
+/* light / dark */
+function themeLabel() { $("btnTheme").textContent = document.documentElement.dataset.theme === "dark" ? "Light mode" : "Dark mode"; }
+function setTheme(t, save) {
+  document.documentElement.dataset.theme = t;
+  if (save) localStorage.setItem("theme", t);
+  themeLabel(); if (S) render();
+}
+$("btnTheme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => { if (!localStorage.getItem("theme")) setTheme(e.matches ? "dark" : "light"); });
+themeLabel();
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => page === "stats" && render(), 150); });
 setInterval(tick, 1000);
 setInterval(() => load(false), 30000);

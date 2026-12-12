@@ -89,7 +89,8 @@ instead of going out late. Each run writes to `logs/auto.log`.
 python fable.py dashboard
 ```
 
-Opens http://127.0.0.1:8765. It runs on your computer only and never shows your API key.
+Opens http://127.0.0.1:8765. It runs on your computer only and never shows your API key. It has a light and a
+dark mode: the switch is at the top right, and until you use it the page follows your system setting.
 
 | Page | What's on it |
 |---|---|
