@@ -116,13 +116,16 @@ class Dashboard:
         for f in self.f.sound_pool(cfg):
             try:
                 bpm, first, dur = self.f.beat_info(f)
+                mood = self.f.sound_mood(f, cfg)
+                every = self.f.beats_per_slide(60 / bpm, cfg)
             except Exception:
-                bpm, dur = None, None
+                bpm, dur, mood, every = None, None, None, None
             uses = [p for p in posts if p.get("sound") == f.name]
             out.append({
                 "name": f.name, "url": f"/sound/{f.name}", "bpm": round(bpm) if bpm else None,
                 "peaks": self.peaks(f),
                 "duration": round(dur, 1) if dur else None,
+                "mood": mood, "cut_every": every,
                 "upcoming": sum(1 for p in uses if p["stage"] in ("queue", "scheduled")),
                 "posted": sum(1 for p in uses if p["stage"] == "posted"),
             })

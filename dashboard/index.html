@@ -844,13 +844,14 @@ function openScene(session, i) {
 
 /* ---------- sounds ---------- */
 function renderSounds() {
-  $("soundLead").innerHTML = S.sounds.length ? `${plural(S.sounds.length, "sound")} in the sounds folder. Each video gets one, never the same as the video before, and its images change on the beat.` : "No sounds. Put mp3 files in sounds/.";
+  $("soundLead").innerHTML = S.sounds.length ? `${plural(S.sounds.length, "sound")} in the sounds folder. Each video gets one whose mood fits its images: a minor-key sound for night, storm and dark sets, a major-key one for the rest. The images change on the beats that hit hardest, and the picture pulses with the music.` : "No sounds. Put mp3 files in sounds/.";
   $("soundRows").innerHTML = S.sounds.map((s) => {
     const posts = sorted().filter((p) => p.sound === s.name), xs = posts.map(statsFor).filter(Boolean);
     const avg = xs.length ? xs.reduce((t, a) => t + (a.views || 0), 0) / xs.length : null;
     const next = posts.find((p) => p.stage === "queue" || p.stage === "scheduled");
     return `<div class="sndrow"><button class="play" data-src="${s.url}" onclick="playSound(this)" aria-label="Play ${esc(s.name)}">▶</button>
-      <div><div style="font-weight:600">${sound(s.name)}</div><div class="muted small">${s.bpm ? s.bpm + " beats a minute" : "tempo unknown"} · ${s.duration ? Math.round(s.duration) + " seconds" : ""}</div></div>
+      <div><div style="font-weight:600">${sound(s.name)}</div><div class="muted small">${s.bpm ? s.bpm + " beats a minute" : "tempo unknown"} · ${s.duration ? Math.round(s.duration) + " seconds" : ""}</div>
+        ${s.mood ? `<div class="muted small">${s.mood === "moody" ? "Minor key: for night, storm and dark sets" : "Major key: for bright, cozy sets"}${s.cut_every ? ` · a new image every ${plural(s.cut_every, "beat")}` : ""}</div>` : ""}</div>
       <div class="wave" title="How loud the sound is from start to end">${(s.peaks || []).map((v) => `<i style="height:${Math.max(4, Math.round(v * 100))}%;background:${soundColor[s.name]}"></i>`).join("")}</div>
       <div class="use small"><div>${plural(s.upcoming, "video")} coming up · ${s.posted} posted</div><div class="muted">${avg != null ? `${full(avg)} views on average` : "no stats yet"}</div>
         ${next ? `<div class="muted">next: ${esc(shortHook(next.hook))}</div>` : ""}</div></div>`;
@@ -878,8 +879,10 @@ function renderWords() {
 const SETTINGS = {
   post_times: "Times a video goes out each day", push_ahead_days: "How many days before its time a video is uploaded to Zernio",
   slideshow_format: "“video” turns each set of images into a video with your sound", slides_per_post: "Images per video when the inbox has loose images",
-  min_slides: "Fewest loose images needed to make a video", slide_seconds: "Seconds each image stays on screen (moved to the nearest beat)",
+  min_slides: "Fewest loose images needed to make a video", slide_seconds: "About how long each image stays up: a new one comes every 2, 4 or 8 beats, whichever is closest",
   hook_seconds: "Seconds the first image, with the hook, stays on screen", slide_zoom: "How far each image zooms in or out (0.03 = 3%)",
+  cut_punch: "How much bigger each new image pops in on its beat, then settles (0 = plain cuts)", beat_pulse: "How much the picture bumps on every beat, more on strong ones (0 = off)",
+  sound_moods: "Your own say on a sound's mood (“bright” or “moody”) if the key it was heard in is wrong",
   fade_out: "Seconds of fade to black at the end", fill: "“crop” fills the screen; “blur” shows the whole image on blurred bands",
   fps: "Frames per second of the videos", audio_lufs: "Loudness of the sound (TikTok uses about -14)", sounds_dir: "Folder with your sounds",
   hook_on_cover: "Put a hook on the first image", hook_on_video: "Put a hook on video clips", hook_y: "Where the hook sits (0 = top, 0.5 = middle, 1 = bottom)",
@@ -899,7 +902,7 @@ function renderRuns() {
     : !t.registered ? "Automatic posting is <b>off</b>. Run <code>setup_daily_task.ps1</code> once to turn it on."
     : `Automatic posting is <b>on</b>. Windows runs it every day at 09:00 and 21:00, or as soon as the computer is on if it was off then. The next run is <b>${runWhen(t.next_iso, t.next_run)}</b>. ${t.last_iso ? `The last run, ${runWhen(t.last_iso, t.last_run)}, ${RESULT[t.last_result] || "ended with code " + esc(t.last_result)}.` : "It has not run yet."}`;
   $("steps").innerHTML = [
-    `<b>Make videos.</b> Each folder in <code>inbox/</code> becomes one video: its images, a hook on the first image (from <code>hook.txt</code>), a caption (<code>caption.txt</code>) and a sound (<code>sound.txt</code>, or a different one each time). The video is saved in <code>queue/</code>.`,
+    `<b>Make videos.</b> Each folder in <code>inbox/</code> becomes one video: its images, a hook on the first image (<code>hook.txt</code>, or one from your hooks that fits the images), a caption (<code>caption.txt</code>, or a fitting one) and a sound (<code>sound.txt</code>, or one whose mood fits the images). The images change on the beat. The video is saved in <code>queue/</code>.`,
     `<b>Upload.</b> Videos due in the next ${plural(c.push_ahead_days, "day")} are uploaded to ${svc} with their time and moved to <code>scheduled/</code>. Videos further out stay on this computer, so you can still change or delete them.`,
     `<b>${svc} posts them</b> to TikTok at their time (${esc(c.post_times.join(" and "))}), even when this computer is off.`,
     `<b>Check.</b> The run asks ${svc} which videos went live, saves their TikTok links and moves them to <code>posted/</code>. A refused video goes to <code>failed/</code> with the reason.`,

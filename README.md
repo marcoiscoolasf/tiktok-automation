@@ -28,7 +28,7 @@
 <p align="center">
   <img src="docs/demo.gif" alt="Three videos it made: a hook on the first slide, images changing on the beat, a gentle zoom" width="712">
   <br>
-  <sub>Three videos it made from Midjourney images. On TikTok they play with their sound, and every cut lands on the beat.</sub>
+  <sub>Three videos it made from Midjourney images. On TikTok they play with their sound: every cut lands on a strong beat.</sub>
 </p>
 
 ## What you get
@@ -36,12 +36,12 @@
 <table>
   <tr>
     <td width="33%" valign="top">
-      <h3>Cuts on the beat</h3>
-      Bring your own sounds. It finds each one's tempo and changes the image exactly on the beat.
+      <h3>Edited to the music</h3>
+      Bring your own sounds. It finds each one's tempo and hardest-hitting beats, cuts every 2 or 4 beats on them, and the picture pulses with the music.
     </td>
     <td width="33%" valign="top">
-      <h3>A hook that stops the scroll</h3>
-      One line on the first slide only, centred, in TikTok Sans. A gentle zoom, then a fade to black.
+      <h3>Words and sound that fit</h3>
+      A hook on the first slide, centred, in TikTok Sans. Leave it out and it picks a hook, caption and sound that match what's in the images.
     </td>
     <td width="33%" valign="top">
       <h3>Posts while you sleep</h3>
@@ -127,9 +127,16 @@ time, and a video clip becomes a post of its own.) Inside a folder you can add:
 
 | File | What it does |
 |---|---|
-| `hook.txt` | the text on the first image. An empty file means no text. Without it, one is picked from `hooks.txt`. |
-| `caption.txt` | the caption. Without it, one is picked from `captions.txt`. |
-| `sound.txt` | the file name of a sound in `sounds/`. Without it, sounds rotate so the same one never plays twice in a row. |
+| `hook.txt` | the text on the first image. An empty file means no text. Without it, one from `hooks.txt` that fits the images. |
+| `caption.txt` | the caption. Without it, one from `captions.txt` that fits the images. |
+| `sound.txt` | the file name of a sound in `sounds/`. Without it, one whose mood fits the images. |
+
+**How it fits words and sound to the images.** Midjourney names each file after its prompt, so the
+file names (and the folder's name) say what a set shows: a hook about rain goes on a set of rainy
+scenes, and a hook about the night never goes on a sunny one. Dark or blue images, or night and storm
+scenes, count as a moody set and get a sound in a minor key; the rest get one in a major key. Each
+sound's key is worked out from the audio (set `sound_moods` if it hears one wrong), and sounds of
+the same mood take turns.
 
 Each automatic run then:
 
@@ -201,9 +208,12 @@ runs** page lists every setting with a plain description.
 |---|---|---|
 | `post_times` | `["12:00", "19:00"]` | times a video goes out each day |
 | `push_ahead_days` | `5` | how many days before its time a video is uploaded |
-| `slide_seconds` | `2.2` | seconds each image stays on screen (moved to the nearest beat) |
-| `hook_seconds` | `2.0` | the first image, with the hook, stays at least this long |
+| `slide_seconds` | `2.2` | about how long each image stays up: a new one comes every 2, 4 or 8 beats, whichever is closest |
+| `hook_seconds` | `2.0` | the first image, with the hook, stays at least this long (until the next strong beat) |
 | `slide_zoom` | `0.03` | how far each image zooms in or out (3%) |
+| `cut_punch` | `0.04` | each new image pops in 4% bigger on its beat and settles; `0` for plain cuts |
+| `beat_pulse` | `0.012` | the picture bumps on every beat, more on the strong ones; `0` turns it off |
+| `sound_moods` | `{}` | your say on a sound's mood if its key was heard wrong, e.g. `{"rain.mp3": "moody"}` |
 | `fade_out` | `1.2` | seconds of fade to black at the end |
 | `fill` | `"crop"` | `"crop"` fills the screen; `"blur"` shows the whole image over blurred bands |
 | `hook_y` | `0.5` | where the hook sits (0 top, 0.5 middle, 1 bottom) |
@@ -232,7 +242,8 @@ from TikTok's own library, chosen with `music.txt` in the folder (`<clip id> | <
    ```bash
    python tools/mj_survey.py midjourney_export/session_N midjourney_export/_reviewN
    ```
-3. Write a plan: themed sets of scenes, each with a hook, caption and sound. Copy
+3. Write a plan: themed sets of scenes, each with a hook and caption that fit its images, and a
+   sound (leave `"sound"` out to have one picked by the set's mood). Copy
    [`tools/mj_plan.example.json`](tools/mj_plan.example.json) to start. A plan can draw from several
    exports at once: name each under `"sources"` and write scenes as `"s3:12"`.
 4. Make the inbox folders:
@@ -316,7 +327,8 @@ Unregister-ScheduledTask -TaskName 'TikTok auto-post' -Confirm:$false
 python -m unittest discover tests -v
 ```
 
-They check the beat timing against click tracks of known tempo, render a real video, and cover the
+They check the beat timing against click tracks of known tempo (cuts every 1, 2, 4 or 8 beats, on
+the loud ones, never past the end of the sound), the hook, caption and sound matching, render a real video, and cover the
 holiday dates, the run lock and the notifications. The video tests need ffmpeg.
 
 ## License

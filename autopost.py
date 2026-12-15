@@ -14,6 +14,7 @@ Manual fallback: `next` opens the next post and copies its caption, `done` moves
 import argparse
 import io
 import json
+import math
 import os
 import random
 import re
@@ -81,9 +82,11 @@ DEFAULT_CONFIG = {
     # not only TikTok's licensed library). "photo": TikTok photo posts with library music.
     "slideshow_format": "video",
     "sounds_dir": "sounds",
-    "slide_seconds": 2.2,   # target time per image; cuts snap to the beat
+    "slide_seconds": 2.2,   # target time per image: cuts come every 2, 4 or 8 beats, whichever is closest
     "hook_seconds": 2.0,    # the first image (with the hook) stays at least this long
     "slide_zoom": 0.03,     # gentle zoom per image (0.03 = 3%), in then out; 0 = still
+    "cut_punch": 0.04,      # each new image pops in this much bigger (4%) and settles; 0 = plain cuts
+    "beat_pulse": 0.012,    # the picture bumps on every beat, harder on stronger beats; 0 = off
     "fill": "crop",         # "crop": images fill the screen; "blur": whole image on blurred bands
     "fade_out": 1.2,        # seconds the ending fades to black (picture and sound)
     "fps": 30,
@@ -123,12 +126,17 @@ def read_lines(path):
     return [l.strip() for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
-def pick_fresh(pool, used):
-    """Random item from pool, avoiding the most recent half of what was used."""
+def pick_fresh(pool, used, about=None):
+    """Random item from pool, avoiding the most recent half of what was used. With `about` (what
+    a set of images shows, from set_profile), only the items that fit those images best."""
     if not pool:
         return ""
     recent = set(used[-max(1, len(pool) // 2):])
     choices = [p for p in pool if p not in recent] or pool
+    if about:
+        fit = {c: line_fit(c, about) for c in choices}
+        top = max(fit.values())
+        choices = [c for c in choices if fit[c] == top]
     item = random.choice(choices)
     used.append(item)
     del used[:-200]
@@ -373,6 +381,117 @@ def build_video(src, out_dir, hook, cfg, sound=None):
 
 
 # ---------------------------------------------------------------- sounds and slideshow videos
+# ---------------------------------------------------------------- fitting words and sounds to the images
+# Topics a hook, caption or image prompt can be about. Midjourney names each file after its prompt,
+# so a set's file names (and its folder's name) say what is in it.
+TOPICS = {
+    "night": "night nights midnight moon moonlit moonlight stars starry stargazing meteor 3am witching "
+             "lantern lanterns fireflies candle candlelit candlelight nocturnal owl sleepless",
+    "storm": "storm stormy rain rainy thunder thunderstorm lightning drizzle downpour",
+    "dark": "dark cursed haunted shadow shadows hooded ruins forgotten troll witch skull 80s gothic",
+    "snow": "snow snowy snowfall winter frost frosty frozen ice icy christmas snowman snowmen blizzard",
+    "autumn": "autumn fall leaves pumpkin pumpkins harvest october",
+    "summer": "summer beach coast sea ocean seaside sunny tide island swim swimming sailing ships",
+    "spring": "spring flower flowers bloom blooming blossom wildflower wildflowers meadow petals wreath",
+    "morning": "morning mornings sunrise dawn breakfast coffee",
+    "tea": "tea teapot cocoa chocolate",
+    "books": "book books library read reading study studying scholar storybook letters newspaper",
+    "food": "bake baking bread bakery oven pastries kitchen cook cooking stew soup feast lunch picnic snacks",
+    "water": "fish fishing lake river pond dock boat",
+    "camping": "camp camping campfire tent bonfire marshmallows roasting",
+    "friends": "friend friends friendly together companions companion sharing party tavern",
+    "music": "music musical lute harp guitar fiddle song songs jam bard instruments",
+    "travel": "train trains railway station journey road travel trip quest map exploring wandering",
+    "work": "work job jobs forge smithing blacksmith shop market merchant crafting pottery carving apprentice",
+    "rest": "sleep sleeping sleepover nap napping hammock bed rest resting relaxing lazy lazily slow quiet peaceful",
+    "garden": "garden gardening plants greenhouse herbs vegetable tending watering plant",
+    "games": "chess game games board cards",
+    "fog": "fog foggy mist misty haze",
+}
+TOPICS = {t: set(words.split()) for t, words in TOPICS.items()}
+PLAIN_WORDS = set("a an the of in on at to for with and or is it its this that you your my me one how feels during "
+                  "16 bit pixel art".split())
+MOODY = {"night", "storm", "dark"}          # topics that belong with dark images and minor-key sounds
+DAYLIT = {"morning", "summer", "spring"}    # topics that clash with a dark set
+_MJ_JOB = re.compile(r"_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(_\d+)?$")
+_PROFILES, _MOODS = {}, {}
+
+
+def words_in(text):
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def topics_of(words):
+    return {t for t, ws in TOPICS.items() if words & ws}
+
+
+def set_profile(sources, folder=None):
+    """What a set of images shows: the words of its file and folder names, their topics, and
+    whether it is a moody set (night, storm or dark images) that wants a minor-key sound."""
+    key = (str(folder), tuple(str(s) for s in sources))
+    if key in _PROFILES:
+        return _PROFILES[key]
+    names = [_MJ_JOB.sub("", Path(s).stem).replace("_", " ").replace("-", " ") for s in sources]
+    folder_words = words_in(folder.name.replace("-", " ").replace("_", " ")) if folder else set()
+    lum, blue = [], []
+    for src in sources:
+        try:
+            with Image.open(src) as im:
+                x = np.asarray(im.convert("RGB").resize((48, 64)), dtype=np.float32) / 255
+        except (OSError, ValueError):  # a video clip, say
+            continue
+        lum.append(float((x @ np.array([0.299, 0.587, 0.114], dtype=np.float32)).mean()))
+        blue.append(float((x[..., 2] - x[..., :2].mean(-1)).mean()))
+    lum, blue = (np.mean(lum), np.mean(blue)) if lum else (0.4, 0.0)
+    # a set is about what at least a third of its images are about (or what its folder is called)
+    per_image = [words_in(n) for n in names]
+    share = lambda hit: sum(map(hit, per_image)) / max(1, len(per_image))
+    themes = topics_of(folder_words) | {t for t, ws in TOPICS.items() if share(lambda w: bool(w & ws)) >= 1 / 3}
+    common = folder_words | {w for w in set().union(*per_image) if share(lambda ws: w in ws) >= 1 / 3}
+    moody = lum < 0.25 or (lum < 0.36 and blue > 0.05) or bool(themes & MOODY)
+    _PROFILES[key] = {"words": common, "topics": themes, "moody": bool(moody)}
+    return _PROFILES[key]
+
+
+def line_fit(line, about):
+    """How well a hook or caption fits a set of images: topics in common count, saying night over
+    a bright set (or morning over a dark one) counts against."""
+    words = words_in(line)
+    topics = topics_of(words)
+    score = 2 * len(topics & about["topics"]) + len((words & about["words"]) - PLAIN_WORDS)
+    if topics & MOODY and not about["moody"]:
+        score -= 3
+    if about["moody"] and topics & DAYLIT and not topics & MOODY:
+        score -= 2
+    return score
+
+
+def sound_mood(path, cfg):
+    """'moody' for a sound in a minor key, 'bright' for a major one (sound_moods in config.json
+    can say otherwise for a file)."""
+    name = Path(path).name
+    if cfg.get("sound_moods", {}).get(name):
+        return cfg["sound_moods"][name]
+    if str(path) not in _MOODS:
+        sr, nfft, hop = 22050, 8192, 2048
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                             capture_output=True, check=True).stdout
+        y = np.frombuffer(raw, dtype=np.float32)
+        n = 1 + max(0, (len(y) - nfft) // hop)
+        frames = np.lib.stride_tricks.as_strided(y, (n, nfft), (y.strides[0] * hop, y.strides[0]))
+        spec = np.abs(np.fft.rfft(frames * np.hanning(nfft).astype(np.float32), axis=1))
+        f = np.fft.rfftfreq(nfft, 1 / sr)
+        sel = (f > 65) & (f < 1500)
+        pitch = (np.round(12 * np.log2(f[sel] / 440) + 69) % 12).astype(int)
+        chroma = np.array([np.sqrt(spec[:, sel][:, pitch == c]).sum() for c in range(12)])
+        # Krumhansl-Kessler key profiles: the best-fitting key says major or minor
+        major = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+        minor = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+        fit = lambda prof: max(np.corrcoef(np.roll(prof, k), chroma)[0, 1] for k in range(12))
+        _MOODS[str(path)] = "moody" if fit(minor) > fit(major) else "bright"
+    return _MOODS[str(path)]
+
+
 AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac"}
 _BEATS = {}
 # The onset envelope peaks before the sound it marks (its frames reach ahead of their start
@@ -389,8 +508,10 @@ def sound_path(cfg, name):
     return ROOT / cfg["sounds_dir"] / name
 
 
-def sound_for(folder, state, cfg):
-    """sound.txt in an inbox subfolder names a file in sounds/; otherwise rotate through them."""
+def sound_for(folder, state, cfg, sources=None):
+    """sound.txt in an inbox subfolder names a file in sounds/. Otherwise a sound whose mood fits
+    the images (minor key for night, storm and dark sets, major for the rest), the one of those
+    used longest ago."""
     pool = [f.name for f in sound_pool(cfg)]
     override = read_override(folder, "sound.txt")
     if override:
@@ -400,8 +521,12 @@ def sound_for(folder, state, cfg):
     if not pool:
         return None
     used = state.setdefault("used_sounds", [])
-    recent = used[-(len(pool) - 1):] if len(pool) > 1 else []  # never the same sound twice running
-    name = random.choice([n for n in pool if n not in recent] or pool)
+    if sources:
+        mood = "moody" if set_profile(sources, folder)["moody"] else "bright"
+        pool = [n for n in pool if sound_mood(sound_path(cfg, n), cfg) == mood] or pool
+    last = {n: max((i for i, u in enumerate(used) if u == n), default=-1) for n in pool}
+    oldest = min(last.values())
+    name = random.choice([n for n in pool if last[n] == oldest])
     used.append(name)
     del used[:-200]
     return name
@@ -414,8 +539,12 @@ def audio_filter(cfg, length):
             f"afade=t=out:st={max(0, length - fade):.3f}:d={fade:.3f}")
 
 
-def beat_info(path):
-    """(bpm, first beat in s, duration in s), found with spectral flux + autocorrelation."""
+def beat_analysis(path):
+    """Tempo, first beat and length of a sound, plus how hard the music hits on each beat.
+
+    Beats come from spectral flux + autocorrelation. Returns a dict: bpm, first (s), duration (s),
+    accents (one per beat from the first: 1 is a typical beat, 2 one that hits twice as hard).
+    """
     key = str(path)
     if key in _BEATS:
         return _BEATS[key]
@@ -426,7 +555,9 @@ def beat_info(path):
     n = 1 + max(0, (len(y) - nfft) // hop)
     frames = np.lib.stride_tricks.as_strided(y, (n, nfft), (y.strides[0] * hop, y.strides[0]))
     mag = np.log1p(10 * np.abs(np.fft.rfft(frames * np.hanning(nfft).astype(np.float32), axis=1)))
-    env = np.concatenate([[0], np.maximum(0, np.diff(mag, axis=0)).sum(axis=1)])
+    rise = np.maximum(0, np.diff(mag, axis=0))
+    env = np.concatenate([[0], rise.sum(axis=1)])
+    low = np.concatenate([[0], rise[:, np.fft.rfftfreq(nfft, 1 / sr)[: mag.shape[1]] < 150].sum(axis=1)])
     env = np.maximum(env - np.convolve(env, np.ones(16) / 16, mode="same"), 0)
     fps = sr / hop
     ac = np.correlate(env, env, mode="full")[len(env) - 1:]
@@ -452,25 +583,74 @@ def beat_info(path):
     t = np.arange(len(env))
     offsets = np.arange(0, period, 0.25)
     phase = offsets[int(np.argmax([np.interp(np.arange(o, len(env) - 1, period), t, env).sum() for o in offsets]))]
-    first = phase / fps + ONSET_DELAY
-    _BEATS[key] = (60 * fps / period, first, len(y) / sr)
+    # how hard each beat hits: the onset peak around it, the low end (kick, bass) counting as much as the rest
+    at = np.round(np.arange(phase, len(env) - 1, period)).astype(int)
+
+    def peaks(sig):
+        v = np.array([sig[max(0, i - 2):i + 3].max() for i in at])
+        return v / (np.median(v) or 1)
+    accents = (peaks(env) + peaks(low)) / 2 if len(at) else np.zeros(0)
+    _BEATS[key] = {"bpm": 60 * fps / period, "first": phase / fps + ONSET_DELAY, "duration": len(y) / sr,
+                   "accents": accents}
     return _BEATS[key]
 
 
+def beat_info(path):
+    """(bpm, first beat in s, duration in s)."""
+    b = beat_analysis(path)
+    return b["bpm"], b["first"], b["duration"]
+
+
+def beats_per_slide(beat, cfg):
+    """1, 2, 4 or 8 beats per image, whichever comes closest to slide_seconds. Never 3 or 6:
+    a cut every 3 beats lands on a different part of the bar each time and feels off the beat."""
+    return min((1, 2, 4, 8), key=lambda b: abs(math.log(b * beat / cfg["slide_seconds"])))
+
+
 def slide_times(n, sound, cfg):
-    """End time of each slide: cuts land on the beat, about slide_seconds apart; the hook
-    slide stays up at least hook_seconds."""
+    """End time of each slide. With a sound, cuts come every 2, 4 or 8 beats on the beats that
+    hit hardest; the hook slide stays up at least hook_seconds, and the video ends before the
+    sound does, so fewer than n times can come back."""
     if not sound:
         step = cfg["slide_seconds"]
         ends = [cfg["hook_seconds"] + step * i for i in range(n)]
         return [max(e, cfg["hook_seconds"]) for e in ends]
-    bpm, first, _ = beat_info(sound)
-    beat = 60 / bpm
-    k = max(1, round(cfg["slide_seconds"] / beat))
-    t = first + k * beat
-    while t < cfg["hook_seconds"]:
-        t += k * beat
-    return [t + k * beat * i for i in range(n)]
+    info = beat_analysis(sound)
+    beat, first, acc = 60 / info["bpm"], info["first"], info["accents"]
+    k = beats_per_slide(beat, cfg)
+    times = first + beat * np.arange(len(acc))
+
+    def first_cut(o):  # index of the first cut on grid o after the hook has had its time
+        i = o
+        while i < len(times) and times[i] < cfg["hook_seconds"] - 0.01:
+            i += k
+        return i
+    # the grid of cuts whose beats hit hardest; of it and the one half a grid over (beat 1 or 3
+    # of the bar, say), take the one that ends the hook sooner unless its beats are much weaker
+    strength = [acc[o::k].mean() if len(acc[o::k]) else 0 for o in range(k)]
+    best = int(np.argmax(strength))
+    other = (best + k // 2) % k
+    if k >= 2 and strength[other] >= 0.75 * strength[best] and first_cut(other) < first_cut(best):
+        best = other
+    i0 = first_cut(best)
+    t0 = first + beat * i0
+    ends = [t0 + k * beat * j for j in range(n)]
+    # a loop would jump back to the sound's start mid-video, off the beat: drop images instead
+    end_by = info["duration"] - 0.05 - cfg["fade_out"]
+    while len(ends) > max(1, cfg["min_slides"]) and ends[-1] > end_by:
+        ends.pop()
+    return ends
+
+
+def beat_pulses(sound, cuts, total, cfg):
+    """(times, strengths) of the beats the picture bumps on: every beat but the cuts."""
+    if not sound or not cfg["beat_pulse"]:
+        return np.zeros(0), np.zeros(0)
+    info = beat_analysis(sound)
+    beat = 60 / info["bpm"]
+    times = info["first"] + beat * np.arange(len(info["accents"]))
+    keep = (times < total) & np.all(np.abs(times[:, None] - np.asarray(cuts)[None, :]) > beat / 4, axis=1)
+    return times[keep], np.clip(info["accents"][keep], 0.4, 2.0)
 
 
 def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
@@ -479,6 +659,9 @@ def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
     fps = cfg["fps"]
     sources = sources[:MAX_SLIDES]
     ends = slide_times(len(sources), sound, cfg)
+    if len(ends) < len(sources):
+        print(f"    the sound ends at {beat_info(sound)[2]:.1f} s: using the first {len(ends)} of {len(sources)} images")
+        sources = sources[:len(ends)]
     fade = cfg["fade_out"]
     ends[-1] += fade  # the last image gets its full time, then fades out
     total = ends[-1]
@@ -499,17 +682,24 @@ def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
     if hook_rgba is not None:  # only the text's own box gets pasted on each frame
         box = hook_rgba.getbbox()
         hook_rgba, hook_at = (hook_rgba.crop(box), box[:2]) if box else (None, None)
-    zoom = cfg["slide_zoom"]
+    zoom, punch = cfg["slide_zoom"], cfg["cut_punch"]
+    pulse_t, pulse_a = beat_pulses(sound, ends[:-1], total, cfg)
     start_f = 0
     try:
         for i, (src, end) in enumerate(zip(sources, ends)):
             with Image.open(src) as im:
                 base = film_grade(fit_9x16(im, cfg["fill"]), cfg["film_grade"])
-            end_f = round(end * fps)
+            end_f = math.floor(end * fps + 1e-6)  # the cut is on the frame showing when the beat sounds
             count = max(1, end_f - start_f)
             for f in range(count):
                 prog = f / count
                 z = 1 + zoom * (prog if i % 2 == 0 else 1 - prog)  # in, out, in, ...
+                now = (start_f + f) / fps
+                if punch and i > 0:  # the new image lands a little big and settles, on the cut
+                    z *= 1 + punch * math.exp(-f / fps / 0.12)
+                b = np.searchsorted(pulse_t, now + 1 / fps) - 1  # the last beat before this frame ends
+                if b >= 0:
+                    z *= 1 + cfg["beat_pulse"] * pulse_a[b] * math.exp(-(now - pulse_t[b]) / 0.10)
                 w, h = W / z, H / z
                 x0, y0 = (W - w) / 2, (H - h) / 2
                 frame = base.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + w, y0 + h))
@@ -601,21 +791,23 @@ def collect_jobs(cfg, take_all):
     return jobs
 
 
-def caption_for(folder, state, cfg):
+def caption_for(folder, state, cfg, sources=None):
     override = read_override(folder, "caption.txt")
-    text = override if override is not None else pick_fresh(read_lines(CAPTIONS), state["used_captions"])
+    about = set_profile(sources, folder) if sources else None
+    text = override if override is not None else pick_fresh(read_lines(CAPTIONS), state["used_captions"], about)
     tags = list(cfg["always_hashtags"])
     extra = [t for t in cfg["extra_hashtags"] if t not in tags]
     tags += random.sample(extra, min(cfg["extra_hashtags_per_post"], len(extra)))
     return text, tags
 
 
-def hook_for(folder, kind, state, cfg):
+def hook_for(folder, kind, state, cfg, sources=None):
     override = read_override(folder, "hook.txt")
     if override is not None:
         return override
     enabled = cfg["hook_on_cover"] if kind == "slideshow" else cfg["hook_on_video"]
-    return pick_fresh(read_lines(HOOKS), state["used_hooks"]) if enabled else ""
+    about = set_profile(sources, folder) if sources and kind == "slideshow" else None
+    return pick_fresh(read_lines(HOOKS), state["used_hooks"], about) if enabled else ""
 
 
 def labels_for(folder):
@@ -667,11 +859,11 @@ def cmd_build(args):
             continue
         out = QUEUE / post_id
         out.mkdir(parents=True, exist_ok=True)
-        hook = hook_for(folder, kind, state, cfg)
+        hook = hook_for(folder, kind, state, cfg, sources)
         sound, ptype = None, kind
         try:
             if kind == "slideshow" and cfg["slideshow_format"] == "video":
-                sound = sound_for(folder, state, cfg)
+                sound = sound_for(folder, state, cfg, sources)
                 files = build_slideshow_video(sources, out, hook, cfg, sound and sound_path(cfg, sound))
                 ptype = "video"
             elif kind == "slideshow":
@@ -687,7 +879,7 @@ def cmd_build(args):
             if isinstance(unit, Path):
                 folder_results[unit] = False
             continue
-        caption, tags = caption_for(folder, state, cfg)
+        caption, tags = caption_for(folder, state, cfg, sources if kind == "slideshow" else None)
         post = {
             "id": post_id, "type": ptype, "format": kind, "scheduled": when.isoformat(timespec="minutes"),
             "hook": hook, "caption": caption, "hashtags": tags, "files": files,
@@ -745,7 +937,7 @@ def cmd_restyle(args):
                 if sound and not sound_path(cfg, sound).exists():
                     raise RuntimeError(f"{sound} is not in {cfg['sounds_dir']}/")
                 if kind == "slideshow" and cfg["slideshow_format"] == "video":
-                    sound = sound or sound_for(None, state, cfg)
+                    sound = sound or sound_for(None, state, cfg, sources)
                     files = build_slideshow_video(sources, tmp, p["hook"], cfg, sound and sound_path(cfg, sound))
                     ptype = "video"
                 elif kind == "slideshow":

@@ -138,6 +138,46 @@ class SlideTimesTest(unittest.TestCase):
                 for t in ends:
                     beats_in = (t - first) / beat
                     self.assertLess(abs(beats_in - round(beats_in)) * beat, 0.02, f"cut at {t:.3f}s is off the beat")
+                # cuts keep their place in the bar: always 1, 2, 4 or 8 beats apart, never 3
+                apart = {round(x / beat) for x in np.diff(ends)}
+                self.assertEqual(len(apart), 1)
+                self.assertIn(apart.pop(), (1, 2, 4, 8))
+
+    def test_never_three_beats_per_image(self):
+        for bpm in range(60, 181, 3):
+            self.assertIn(autopost.beats_per_slide(60 / bpm, self.cfg), (1, 2, 4, 8), bpm)
+
+    @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
+    def test_cuts_follow_the_strong_beats(self):
+        # every 4th click is louder: those are the beats to cut on
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "accents.wav"
+            bpm, first, sr = 116.0, 0.3, 22050
+            y = np.zeros(int(16 * sr), np.float32)
+            k = np.arange(400)
+            for i, t in enumerate(np.arange(first, 15.9, 60 / bpm)):
+                loud = 0.9 if i % 4 == 2 else 0.25
+                j = int(t * sr)
+                y[j:j + 400] += (loud * np.sin(2 * np.pi * 90 * k / sr) * np.exp(-k / 120))[:len(y) - j]
+            with wave.open(str(wav), "wb") as w:
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(sr)
+                w.writeframes((np.clip(y, -1, 1) * 32767).astype("<i2").tobytes())
+            autopost._BEATS.clear()
+            ends = autopost.slide_times(4, wav, self.cfg)
+            beat = 60 / bpm
+            for t in ends:
+                self.assertEqual(round((t - first) / beat) % 4, 2, f"cut at {t:.2f}s is not on a loud beat")
+
+    @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
+    def test_video_ends_before_the_sound(self):
+        # a loop would jump back to the start of the sound mid-video: images are dropped instead
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "short.wav"
+            click_track(wav, bpm=120, seconds=9.0)
+            autopost._BEATS.clear()
+            ends = autopost.slide_times(8, wav, self.cfg)
+            self.assertLess(len(ends), 8)
+            self.assertLessEqual(ends[-1] + self.cfg["fade_out"], 9.0)
 
 
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
@@ -228,3 +268,59 @@ class AlertsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def chord_track(path, chords, sr=22050, seconds_each=1.5):
+    """A wav that plays the given chords (lists of note frequencies) one after another."""
+    t = np.arange(int(seconds_each * sr)) / sr
+    y = np.concatenate([sum(np.sin(2 * np.pi * f * t) for f in chord) * np.exp(-t) / len(chord) for chord in chords] * 3)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(sr)
+        w.writeframes((0.5 * y * 32767).astype("<i2").tobytes())
+
+
+class FitToImagesTest(unittest.TestCase):
+    def make_set(self, tmp, names, color):
+        files = []
+        for n in names:
+            f = Path(tmp) / f"16-bit_pixel_art_{n}_25756855-ef53-459e-9e70-2ae77a6ce23b_0.png"
+            Image.new("RGB", (60, 80), color).save(f)
+            files.append(f)
+        return files
+
+    def test_a_stormy_set_gets_a_storm_hook(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stormy = self.make_set(tmp, ["wizard_watching_a_thunderstorm", "goblin_in_the_rain", "dock_in_rain"], (120, 130, 150))
+            about = autopost.set_profile(stormy)
+            self.assertTrue(about["moody"])
+            hooks = ["how it feels during a thunderstorm >>", "how it feels during a Saturday morning >>", "how it feels during summer >>"]
+            best = max(hooks, key=lambda h: autopost.line_fit(h, about))
+            self.assertEqual(best, hooks[0])
+
+    def test_a_sunny_set_never_gets_a_night_hook(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sunny = self.make_set(tmp, ["dwarf_baking_bread", "elf_in_a_flower_garden", "goblin_fishing"], (200, 180, 120))
+            about = autopost.set_profile(sunny)
+            self.assertFalse(about["moody"])
+            for _ in range(20):
+                hook = autopost.pick_fresh(["how it feels during the witching hour >>", "how it feels during a 3am walk >>",
+                                            "how it feels during a baking day >>", "how it feels during a lazy Sunday >>"], [], about)
+                self.assertNotIn(hook, ("how it feels during the witching hour >>", "how it feels during a 3am walk >>"))
+
+    def test_dark_images_are_moody_whatever_their_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dark = self.make_set(tmp, ["knight", "castle", "forest"], (25, 25, 40))
+            self.assertTrue(autopost.set_profile(dark)["moody"])
+
+    @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
+    def test_major_sounds_are_bright_and_minor_ones_moody(self):
+        a, cs, c, d, e, f, fs, g, gs, b = 440.0, 554.37, 523.25, 587.33, 659.25, 698.46, 739.99, 783.99, 830.61, 493.88
+        with tempfile.TemporaryDirectory() as tmp:
+            major, minor = Path(tmp) / "major.wav", Path(tmp) / "minor.wav"
+            chord_track(major, [[a, cs, e], [d, fs, a * 2], [e, gs, b * 2], [a, cs, e]])
+            chord_track(minor, [[a, c, e], [d, f, a * 2], [e, g, b * 2], [a, c, e]])
+            cfg = dict(autopost.DEFAULT_CONFIG)
+            self.assertEqual(autopost.sound_mood(major, cfg), "bright")
+            self.assertEqual(autopost.sound_mood(minor, cfg), "moody")
+            cfg["sound_moods"] = {"minor.wav": "bright"}
+            self.assertEqual(autopost.sound_mood(minor, cfg), "bright")

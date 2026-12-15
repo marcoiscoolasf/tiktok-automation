@@ -8,6 +8,8 @@
   "slide_seconds": 2.2,
   "hook_seconds": 2.0,
   "slide_zoom": 0.03,
+  "cut_punch": 0.04,
+  "beat_pulse": 0.012,
   "fade_out": 1.2,
   "fill": "crop",
   "hook_y": 0.5,
