@@ -85,8 +85,6 @@ DEFAULT_CONFIG = {
     "slide_seconds": 2.2,   # target time per image: cuts come every 2, 4 or 8 beats, whichever is closest
     "hook_seconds": 2.0,    # the first image (with the hook) stays at least this long
     "slide_zoom": 0.03,     # gentle zoom per image (0.03 = 3%), in then out; 0 = still
-    "cut_punch": 0.04,      # each new image pops in this much bigger (4%) and settles; 0 = plain cuts
-    "beat_pulse": 0.012,    # the picture bumps on every beat, harder on stronger beats; 0 = off
     "fill": "crop",         # "crop": images fill the screen; "blur": whole image on blurred bands
     "fade_out": 1.2,        # seconds the ending fades to black (picture and sound)
     "fps": 30,
@@ -642,17 +640,6 @@ def slide_times(n, sound, cfg):
     return ends
 
 
-def beat_pulses(sound, cuts, total, cfg):
-    """(times, strengths) of the beats the picture bumps on: every beat but the cuts."""
-    if not sound or not cfg["beat_pulse"]:
-        return np.zeros(0), np.zeros(0)
-    info = beat_analysis(sound)
-    beat = 60 / info["bpm"]
-    times = info["first"] + beat * np.arange(len(info["accents"]))
-    keep = (times < total) & np.all(np.abs(times[:, None] - np.asarray(cuts)[None, :]) > beat / 4, axis=1)
-    return times[keep], np.clip(info["accents"][keep], 0.4, 2.0)
-
-
 def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
     """A slideshow as a video: slow zoom on each image, cuts on the beat, the hook on the
     first image only, and the sound as the soundtrack."""
@@ -682,8 +669,7 @@ def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
     if hook_rgba is not None:  # only the text's own box gets pasted on each frame
         box = hook_rgba.getbbox()
         hook_rgba, hook_at = (hook_rgba.crop(box), box[:2]) if box else (None, None)
-    zoom, punch = cfg["slide_zoom"], cfg["cut_punch"]
-    pulse_t, pulse_a = beat_pulses(sound, ends[:-1], total, cfg)
+    zoom = cfg["slide_zoom"]  # the only movement: anything that jumps on the beat looks like shaking
     start_f = 0
     try:
         for i, (src, end) in enumerate(zip(sources, ends)):
@@ -694,12 +680,6 @@ def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
             for f in range(count):
                 prog = f / count
                 z = 1 + zoom * (prog if i % 2 == 0 else 1 - prog)  # in, out, in, ...
-                now = (start_f + f) / fps
-                if punch and i > 0:  # the new image lands a little big and settles, on the cut
-                    z *= 1 + punch * math.exp(-f / fps / 0.12)
-                b = np.searchsorted(pulse_t, now + 1 / fps) - 1  # the last beat before this frame ends
-                if b >= 0:
-                    z *= 1 + cfg["beat_pulse"] * pulse_a[b] * math.exp(-(now - pulse_t[b]) / 0.10)
                 w, h = W / z, H / z
                 x0, y0 = (W - w) / 2, (H - h) / 2
                 frame = base.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + w, y0 + h))

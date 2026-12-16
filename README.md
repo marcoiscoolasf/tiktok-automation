@@ -37,7 +37,7 @@
   <tr>
     <td width="33%" valign="top">
       <h3>Edited to the music</h3>
-      Bring your own sounds. It finds each one's tempo and hardest-hitting beats, cuts every 2 or 4 beats on them, and the picture pulses with the music.
+      Bring your own sounds. It finds each one's tempo and hardest-hitting beats, and cuts every 2 or 4 beats on them, with a slow, smooth zoom in between.
     </td>
     <td width="33%" valign="top">
       <h3>Words and sound that fit</h3>
@@ -211,8 +211,6 @@ runs** page lists every setting with a plain description.
 | `slide_seconds` | `2.2` | about how long each image stays up: a new one comes every 2, 4 or 8 beats, whichever is closest |
 | `hook_seconds` | `2.0` | the first image, with the hook, stays at least this long (until the next strong beat) |
 | `slide_zoom` | `0.03` | how far each image zooms in or out (3%) |
-| `cut_punch` | `0.04` | each new image pops in 4% bigger on its beat and settles; `0` for plain cuts |
-| `beat_pulse` | `0.012` | the picture bumps on every beat, more on the strong ones; `0` turns it off |
 | `sound_moods` | `{}` | your say on a sound's mood if its key was heard wrong, e.g. `{"rain.mp3": "moody"}` |
 | `fade_out` | `1.2` | seconds of fade to black at the end |
 | `fill` | `"crop"` | `"crop"` fills the screen; `"blur"` shows the whole image over blurred bands |

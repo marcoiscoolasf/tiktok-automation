@@ -844,7 +844,7 @@ function openScene(session, i) {
 
 /* ---------- sounds ---------- */
 function renderSounds() {
-  $("soundLead").innerHTML = S.sounds.length ? `${plural(S.sounds.length, "sound")} in the sounds folder. Each video gets one whose mood fits its images: a minor-key sound for night, storm and dark sets, a major-key one for the rest. The images change on the beats that hit hardest, and the picture pulses with the music.` : "No sounds. Put mp3 files in sounds/.";
+  $("soundLead").innerHTML = S.sounds.length ? `${plural(S.sounds.length, "sound")} in the sounds folder. Each video gets one whose mood fits its images: a minor-key sound for night, storm and dark sets, a major-key one for the rest. The images change on the beats that hit hardest.` : "No sounds. Put mp3 files in sounds/.";
   $("soundRows").innerHTML = S.sounds.map((s) => {
     const posts = sorted().filter((p) => p.sound === s.name), xs = posts.map(statsFor).filter(Boolean);
     const avg = xs.length ? xs.reduce((t, a) => t + (a.views || 0), 0) / xs.length : null;
@@ -881,7 +881,6 @@ const SETTINGS = {
   slideshow_format: "“video” turns each set of images into a video with your sound", slides_per_post: "Images per video when the inbox has loose images",
   min_slides: "Fewest loose images needed to make a video", slide_seconds: "About how long each image stays up: a new one comes every 2, 4 or 8 beats, whichever is closest",
   hook_seconds: "Seconds the first image, with the hook, stays on screen", slide_zoom: "How far each image zooms in or out (0.03 = 3%)",
-  cut_punch: "How much bigger each new image pops in on its beat, then settles (0 = plain cuts)", beat_pulse: "How much the picture bumps on every beat, more on strong ones (0 = off)",
   sound_moods: "Your own say on a sound's mood (“bright” or “moody”) if the key it was heard in is wrong",
   fade_out: "Seconds of fade to black at the end", fill: "“crop” fills the screen; “blur” shows the whole image on blurred bands",
   fps: "Frames per second of the videos", audio_lufs: "Loudness of the sound (TikTok uses about -14)", sounds_dir: "Folder with your sounds",

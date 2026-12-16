@@ -182,6 +182,27 @@ class SlideTimesTest(unittest.TestCase):
 
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
 class BuildVideoTest(unittest.TestCase):
+    def test_picture_never_shakes(self):
+        # between cuts the only movement is the slow zoom: every frame changes about as much as the one before
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            noise = np.random.default_rng(1).integers(0, 255, (64, 36, 3), np.uint8)
+            images = []
+            for i in range(3):
+                images.append(tmp / f"{i}.png")
+                Image.fromarray(np.roll(noise, i * 9, 0)).resize((1080, 1920), Image.BICUBIC).save(images[-1])
+            click_track(tmp / "s.wav", bpm=120, seconds=12.0)
+            autopost._BEATS.clear()
+            cfg = dict(autopost.DEFAULT_CONFIG, fade_out=0)
+            autopost.build_slideshow_video(images, tmp, None, cfg, tmp / "s.wav")
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp / "video.mp4"), "-vf", "scale=270:480,format=gray",
+                                  "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+            frames = np.frombuffer(raw, np.uint8).reshape(-1, 480, 270).astype(np.float32)
+            change = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
+            moving = change[change < 10]  # the rest are cuts
+            self.assertEqual(len(change) - len(moving), 2)
+            self.assertLess(moving.max(), 2.5 * np.median(moving))
+
     def test_slideshow_video(self):
         cfg = autopost.load_config()
         with tempfile.TemporaryDirectory() as tmp:
