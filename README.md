@@ -258,6 +258,32 @@ and weekday hooks ("a Monday morning") go on that weekday.
 
 </details>
 
+<details>
+<summary><b>Making new images in the same style with GPT Image</b></summary>
+<br>
+
+[`tools/gpt_images.py`](tools/gpt_images.py) makes whole sets with
+[gptimage](https://github.com/Connected-Mate/gptimage), which uses your ChatGPT plan (install it in
+`~/gptimage` and sign in first). That isn't an official API, so keep it to modest batches.
+
+1. Put 3 or 4 images that show your look in `references/<style>/`. They are sent along as style examples.
+2. Describe that look under the same name in `STYLES` at the top of the script. `pixel` (cozy 16-bit
+   pixel art) is there to start from.
+3. Copy [`tools/gpt_plan.example.json`](tools/gpt_plan.example.json) and write your scenes. Only say what
+   happens in each one; the look is added for you. Scene names become file names, which is how hooks,
+   captions and sounds get matched.
+4. Make the images, look through `gpt_images/`, and delete any you don't like (running it again remakes
+   only those):
+   ```bash
+   python tools/gpt_images.py tools/gpt_plan_mine.json
+   ```
+5. Send the good sets to the inbox:
+   ```bash
+   python tools/gpt_images.py tools/gpt_plan_mine.json --add my-set
+   ```
+
+</details>
+
 ## FAQ
 
 <details>

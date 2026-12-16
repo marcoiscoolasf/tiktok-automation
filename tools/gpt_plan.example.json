@@ -1,0 +1,19 @@
+{
+  "sets": [
+    {
+      "name": "village-morning",
+      "style": "pixel",
+      "scenes": [
+        {
+          "name": "a_dwarf_opening_his_bakery_in_the_morning",
+          "prompt": "A dwarf baker opening the shutters of his small stone bakery at sunrise, bread on the sill, a steep cobbled street and mountains behind."
+        },
+        {
+          "name": "a_knight_rowing_across_a_misty_lake_in_the_morning",
+          "prompt": "A knight rowing a small boat across a still lake, mist on the water, pine forest and a castle on the far shore, early sun."
+        }
+      ],
+      "hook": "how it feels during a quiet morning >>"
+    }
+  ]
+}

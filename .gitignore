@@ -23,6 +23,11 @@ __pycache__/
 midjourney_export/
 tools/mj_plan_*.json
 
+# images made with GPT Image, their plans and style references (tools/gpt_images.py)
+gpt_images/
+references/
+tools/gpt_plan_*.json
+
 # sounds you supply (usually other people's music)
 sounds/
 samples/
