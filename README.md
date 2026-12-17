@@ -122,8 +122,9 @@ powershell -ExecutionPolicy Bypass -File setup_daily_task.ps1
 
 ## Day to day: fill the inbox
 
-Put a folder of images in `inbox/`. Each folder becomes one video. (Loose images are grouped 5 at a
-time, and a video clip becomes a post of its own.) Inside a folder you can add:
+Put a folder of images, video clips or both in `inbox/`. Each folder becomes one video, cut to the
+beat in file name order. (Loose images are grouped 5 at a time, and a loose clip or a folder with just
+one clip becomes a post of its own.) Inside a folder you can add:
 
 | File | What it does |
 |---|---|

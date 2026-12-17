@@ -182,6 +182,41 @@ class SlideTimesTest(unittest.TestCase):
 
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
 class BuildVideoTest(unittest.TestCase):
+    def test_liveliest_part_of_a_clip_is_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "c.mp4"  # still, then a box crosses from 3.0 to 4.5 s, then still
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=270x480:r=24:d=6", "-f", "lavfi",
+                            "-i", "color=white:s=90x90:r=24:d=6", "-filter_complex",
+                            "[0][1]overlay=x='clip((t-3)/1.5,0,1)*180':y=200:eval=frame", "-pix_fmt", "yuv420p", str(clip)], check=True)
+            start = autopost.busiest_start(clip, 2)
+            self.assertLessEqual(start, 3.1)
+            self.assertGreaterEqual(start + 2, 4.4)
+            self.assertEqual(autopost.busiest_start(clip, 10), 0)
+
+    def test_clips_and_images_are_cut_to_the_beat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            for name, color, secs in (("1.mp4", "red", 5), ("3.mp4", "blue", 0.5)):  # the last is too short for its slot
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=464x832:r=24:d={secs}",
+                                "-pix_fmt", "yuv420p", str(tmp / name)], check=True)
+            Image.new("RGB", (816, 1456), "lime").save(tmp / "2.png")
+            click_track(tmp / "s.wav", bpm=120, seconds=12.0)
+            autopost._BEATS.clear()
+            cfg = dict(autopost.DEFAULT_CONFIG, fade_out=0, film_grade=0)
+            files = [tmp / "1.mp4", tmp / "2.png", tmp / "3.mp4"]
+            ends = autopost.slide_times(3, tmp / "s.wav", cfg)
+            autopost.build_slideshow_video(files, tmp, None, cfg, tmp / "s.wav")
+            rate = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=r_frame_rate",
+                                   "-of", "csv=p=0", str(tmp / "video.mp4")], capture_output=True, text=True).stdout
+            self.assertEqual(rate.strip(), "24/1")  # the clips' own rate, so they don't stutter
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp / "video.mp4"), "-vf", "scale=1:1,format=rgb24",
+                                  "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+            shown = np.frombuffer(raw, np.uint8).reshape(-1, 3).argmax(axis=1)
+            cuts = np.flatnonzero(np.diff(shown)) + 1
+            self.assertEqual([int(shown[0]), *(int(shown[c]) for c in cuts)], [0, 1, 2])
+            for cut, end in zip(cuts, ends):
+                self.assertLessEqual(abs(cut / 24 - end), 1 / 24 + 1e-6)
+
     def test_picture_never_shakes(self):
         # between cuts the only movement is the slow zoom: every frame changes about as much as the one before
         with tempfile.TemporaryDirectory() as tmp:
@@ -285,6 +320,17 @@ class AlertsTest(unittest.TestCase):
                 mock.patch.object(autopost, "runway", return_value=(30, datetime(2030, 1, 1), False)):
             self.quiet(autopost.cmd_auto, None)
         self.assertEqual(self.shown, [])
+
+
+class InboxTest(unittest.TestCase):
+    def test_what_each_folder_becomes(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(autopost, "INBOX", Path(tmp)):
+            for f in ("one/a.mp4", "clips/b.mp4", "clips/a.mp4", "mixed/2.png", "mixed/1.mp4", "images/1.png", "images/2.png", "_no/1.png"):
+                (Path(tmp) / f).parent.mkdir(exist_ok=True)
+                (Path(tmp) / f).touch()
+            jobs = {name: (kind, [s.name for s in src]) for kind, src, name, _, _ in autopost.collect_jobs(autopost.DEFAULT_CONFIG, False)}
+        self.assertEqual(jobs, {"one": ("video", ["a.mp4"]), "clips": ("slideshow", ["a.mp4", "b.mp4"]),
+                                "mixed": ("slideshow", ["1.mp4", "2.png"]), "images": ("slideshow", ["1.png", "2.png"])})
 
 
 if __name__ == "__main__":

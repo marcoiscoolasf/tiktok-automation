@@ -640,11 +640,77 @@ def slide_times(n, sound, cfg):
     return ends
 
 
+def is_clip(src):
+    return Path(src).suffix.lower() in VID_EXT
+
+
+def clip_fps(src):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+                        "-of", "csv=p=0", str(src)], capture_output=True, text=True)
+    try:
+        num, _, den = r.stdout.strip().strip(",").partition("/")
+        return min(60, max(12, float(num) / float(den or 1)))
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def busiest_start(src, seconds):
+    """Where to start a clip so its liveliest part fills these seconds: the wolf raising its head,
+    not the moment before it."""
+    rate, w, h = 12, 54, 96
+    raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(src), "-vf",
+                          f"fps={rate},scale={w}:{h},format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    frames = np.frombuffer(raw[:len(raw) // (w * h) * w * h], np.uint8).reshape(-1, h, w).astype(np.float32)
+    n = math.ceil(seconds * rate)
+    if len(frames) <= n + 1:
+        return 0.0
+    change = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
+    total = np.convolve(change, np.ones(n), "valid")  # how much happens in each stretch of n frames
+    return int(np.argmax(total)) / rate
+
+
+def clip_frames(src, count, fps, cfg):
+    """count full-screen frames of a moving clip. One that is too short holds its last frame."""
+    start = busiest_start(src, count / fps)
+    g = cfg["film_grade"]
+    vf = f"fps={fps:g},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},cas=0.4"
+    if g > 0:
+        vf += f",vignette=angle=PI/{max(4, int(8 - 3 * g))},noise=alls={max(1, int(8 * g))}:allf=t"
+    proc = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{start:.3f}",
+                             "-i", str(src), "-vf", vf, "-frames:v", str(count), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                            stdout=subprocess.PIPE)
+    last, size = None, W * H * 3
+    try:
+        for _ in range(count):
+            raw = proc.stdout.read(size)
+            if len(raw) == size:
+                last = raw
+            elif last is None:
+                raise RuntimeError(f"ffmpeg could not read {Path(src).name}")
+            yield Image.frombytes("RGB", (W, H), last)
+    finally:
+        proc.stdout.close()
+        proc.wait()
+
+
+def image_frames(src, count, zoom, inward, cfg):
+    """count frames of a slow, smooth zoom. It is the only movement: anything that jumps on the
+    beat looks like shaking."""
+    with Image.open(src) as im:
+        base = film_grade(fit_9x16(im, cfg["fill"]), cfg["film_grade"])
+    for f in range(count):
+        z = 1 + zoom * (f / count if inward else 1 - f / count)
+        w, h = W / z, H / z
+        x0, y0 = (W - w) / 2, (H - h) / 2
+        yield base.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + w, y0 + h))
+
+
 def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
-    """A slideshow as a video: slow zoom on each image, cuts on the beat, the hook on the
-    first image only, and the sound as the soundtrack."""
-    fps = cfg["fps"]
+    """Images and clips edited into one video: cuts on the beat, a slow zoom on each image, the
+    hook on the first one only, and the sound as the soundtrack."""
     sources = sources[:MAX_SLIDES]
+    # with clips, the whole video runs at their frame rate: converting it would make them stutter
+    fps = next((r for r in map(clip_fps, filter(is_clip, sources)) if r), cfg["fps"])
     ends = slide_times(len(sources), sound, cfg)
     if len(ends) < len(sources):
         print(f"    the sound ends at {beat_info(sound)[2]:.1f} s: using the first {len(ends)} of {len(sources)} images")
@@ -656,7 +722,7 @@ def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
         raise RuntimeError("slideshow video would be under TikTok's 3 s minimum")
     out = out_dir / "video.mp4"
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
+           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", f"{fps:g}", "-i", "-"]
     if sound:
         cmd += ["-stream_loop", "-1", "-i", str(sound), "-filter_complex", f"[1:a]{audio_filter(cfg, total)}[a]",
                 "-map", "0:v", "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "44100"]
@@ -669,20 +735,14 @@ def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
     if hook_rgba is not None:  # only the text's own box gets pasted on each frame
         box = hook_rgba.getbbox()
         hook_rgba, hook_at = (hook_rgba.crop(box), box[:2]) if box else (None, None)
-    zoom = cfg["slide_zoom"]  # the only movement: anything that jumps on the beat looks like shaking
     start_f = 0
     try:
         for i, (src, end) in enumerate(zip(sources, ends)):
-            with Image.open(src) as im:
-                base = film_grade(fit_9x16(im, cfg["fill"]), cfg["film_grade"])
             end_f = math.floor(end * fps + 1e-6)  # the cut is on the frame showing when the beat sounds
             count = max(1, end_f - start_f)
-            for f in range(count):
-                prog = f / count
-                z = 1 + zoom * (prog if i % 2 == 0 else 1 - prog)  # in, out, in, ...
-                w, h = W / z, H / z
-                x0, y0 = (W - w) / 2, (H - h) / 2
-                frame = base.resize((W, H), Image.BICUBIC, box=(x0, y0, x0 + w, y0 + h))
+            frames = clip_frames(src, count, fps, cfg) if is_clip(src) else \
+                image_frames(src, count, cfg["slide_zoom"], i % 2 == 0, cfg)  # in, out, in, ...
+            for frame in frames:
                 if i == 0 and hook_rgba is not None:
                     frame.paste(hook_rgba, hook_at, hook_rgba)
                 proc.stdin.write(frame.tobytes())
@@ -752,10 +812,10 @@ def collect_jobs(cfg, take_all):
         files = sorted(f for f in d.iterdir() if f.is_file())
         imgs = [f for f in files if f.suffix.lower() in IMG_EXT]
         vids = [f for f in files if f.suffix.lower() in VID_EXT]
-        for v in vids:
-            jobs.append(("video", [v], f"{d.name}-{v.stem}" if len(vids) > 1 else d.name, d, d))
-        if imgs:
-            jobs.append(("slideshow", imgs, d.name, d, d))
+        if len(vids) == 1 and not imgs:
+            jobs.append(("video", vids, d.name, d, d))
+        elif imgs or vids:  # several clips, or clips and images, are edited into one video
+            jobs.append(("slideshow", sorted(imgs + vids), d.name, d, d))
     loose = sorted(f for f in INBOX.iterdir() if f.is_file())
     for v in (f for f in loose if f.suffix.lower() in VID_EXT):
         jobs.append(("video", [v], v.stem, None, [v]))
@@ -842,7 +902,7 @@ def cmd_build(args):
         hook = hook_for(folder, kind, state, cfg, sources)
         sound, ptype = None, kind
         try:
-            if kind == "slideshow" and cfg["slideshow_format"] == "video":
+            if kind == "slideshow" and (cfg["slideshow_format"] == "video" or any(map(is_clip, sources))):
                 sound = sound_for(folder, state, cfg, sources)
                 files = build_slideshow_video(sources, out, hook, cfg, sound and sound_path(cfg, sound))
                 ptype = "video"
@@ -916,7 +976,7 @@ def cmd_restyle(args):
             try:
                 if sound and not sound_path(cfg, sound).exists():
                     raise RuntimeError(f"{sound} is not in {cfg['sounds_dir']}/")
-                if kind == "slideshow" and cfg["slideshow_format"] == "video":
+                if kind == "slideshow" and (cfg["slideshow_format"] == "video" or any(map(is_clip, sources))):
                     sound = sound or sound_for(None, state, cfg, sources)
                     files = build_slideshow_video(sources, tmp, p["hook"], cfg, sound and sound_path(cfg, sound))
                     ptype = "video"
