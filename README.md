@@ -8,10 +8,10 @@
 </p>
 
 <p align="center">
-  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white">
-  <img alt="Needs ffmpeg" src="https://img.shields.io/badge/needs-ffmpeg-1f7a3a?style=flat-square&logo=ffmpeg&logoColor=white">
-  <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-52525b?style=flat-square">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-ff5436?style=flat-square"></a>
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-6d56e2?style=flat-square&logo=python&logoColor=white">
+  <img alt="Needs ffmpeg" src="https://img.shields.io/badge/needs-ffmpeg-6d56e2?style=flat-square&logo=ffmpeg&logoColor=white">
+  <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-6d56e2?style=flat-square">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-6d56e2?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -55,7 +55,7 @@
     </td>
     <td width="33%" valign="top">
       <h3>A dashboard for all of it</h3>
-      Calendar, views per video, best sounds and hours, your image library and the logs. Light and dark.
+      Views, watch time and the second people leave, for every video. Plus the calendar, your images and the logs.
     </td>
     <td width="33%" valign="top">
       <h3>Only speaks up when needed</h3>
@@ -161,7 +161,7 @@ It opens at http://127.0.0.1:8765, runs on your computer only and never shows yo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dashboard.png">
-  <img alt="The dashboard's Today page: the next video, what's uploaded and waiting, what's coming up and recent views" src="docs/dashboard-light.png">
+  <img alt="The dashboard's home page: views, watch time, how many viewers are left at each second, and every video's numbers" src="docs/dashboard-light.png">
 </picture>
 
 <table>
@@ -170,14 +170,15 @@ It opens at http://127.0.0.1:8765, runs on your computer only and never shows yo
     <td width="50%"><a href="docs/screens/videos.png"><img src="docs/screens/videos.png" alt="Videos: every video as a cover"></a><p align="center"><b>Videos</b>: every cover with its status and views</p></td>
   </tr>
   <tr>
-    <td width="50%"><a href="docs/screens/stats.png"><img src="docs/screens/stats.png" alt="Stats: views per video and averages"></a><p align="center"><b>Stats</b>: views per video, by sound, day and hour</p></td>
+    <td width="50%"><a href="docs/screens/stats.png"><img src="docs/screens/stats.png" alt="One video: its numbers and how long people kept watching"></a><p align="center"><b>One video</b>: its numbers, and where people left</p></td>
     <td width="50%"><a href="docs/screens/sounds.png"><img src="docs/screens/sounds.png" alt="Sounds: each sound with its tempo and waveform"></a><p align="center"><b>Sounds</b>: tempo, waveform and how each one did</p></td>
   </tr>
 </table>
 
-There are also pages for your **images** (which ones a video used and which are still free), the
-**hooks and captions** on every video, and **how it runs** (the task, its logs and every setting in
-plain words). The **Check what went live** button runs the same check as an automatic run.
+More pages show your **images** (which ones a video used and which are still free), the **hooks and
+captions** on every video, and **how it runs** (the task, its logs and every setting in plain words).
+**Ctrl+K** jumps to any page or video, the sun button switches to light, and **Check what went live**
+runs the same check as an automatic run.
 
 ## Commands
 
@@ -210,7 +211,8 @@ runs** page lists every setting with a plain description.
 | `post_times` | `["12:00", "19:00"]` | times a video goes out each day |
 | `push_ahead_days` | `5` | how many days before its time a video is uploaded |
 | `slide_seconds` | `2.2` | about how long each image stays up: a new one comes every 2, 4 or 8 beats, whichever is closest |
-| `hook_seconds` | `2.0` | the first image, with the hook, stays at least this long (until the next strong beat) |
+| `hook_seconds` | `1.2` | the first image, with the hook, stays until the first beat after this |
+| `video_seconds` | `15` | about how long a video gets; images or clips past it are left out (`0` = use them all) |
 | `slide_zoom` | `0.03` | how far each image zooms in or out (3%) |
 | `sound_moods` | `{}` | your say on a sound's mood if its key was heard wrong, e.g. `{"rain.mp3": "moody"}` |
 | `fade_out` | `1.2` | seconds of fade to black at the end |

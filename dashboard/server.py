@@ -402,7 +402,11 @@ class Dashboard:
                     "published": x.get("publishedAt"), "external": x.get("isExternal"),
                     "thumb": x.get("thumbnailUrl"), "content": (x.get("content") or "")[:140],
                     "views": a.get("views"), "likes": a.get("likes"),
-                    "comments": a.get("comments"), "shares": a.get("shares"),
+                    "comments": a.get("comments"), "shares": a.get("shares"), "saves": a.get("saves"),
+                    "kind": x.get("mediaType"), "length": a.get("videoDurationSeconds") or None,
+                    # Zernio names these after Instagram, but fills them for TikTok too
+                    "watch": (a.get("igReelsAvgWatchTime") or 0) / 1000 or None,
+                    "curve": a.get("retentionCurve") or None,  # {"2": 0.3}: 30% still watching at 2 s
                 })
             ov = body.get("overview") or {}
             out["analytics_sync"] = ov.get("lastSync")
