@@ -83,7 +83,8 @@ DEFAULT_CONFIG = {
     "slideshow_format": "video",
     "sounds_dir": "sounds",
     "slide_seconds": 2.2,   # target time per image: cuts come every 2, 4 or 8 beats, whichever is closest
-    "hook_seconds": 2.0,    # the first image (with the hook) stays at least this long
+    "hook_seconds": 1.2,    # the first image (with the hook) stays until the first beat after this
+    "video_seconds": 15,    # about how long a video gets; images or clips past it are left out. 0 = use them all
     "slide_zoom": 0.03,     # gentle zoom per image (0.03 = 3%), in then out; 0 = still
     "fill": "crop",         # "crop": images fill the screen; "blur": whole image on blurred bands
     "fade_out": 1.2,        # seconds the ending fades to black (picture and sound)
@@ -606,35 +607,28 @@ def beats_per_slide(beat, cfg):
 
 
 def slide_times(n, sound, cfg):
-    """End time of each slide. With a sound, cuts come every 2, 4 or 8 beats on the beats that
-    hit hardest; the hook slide stays up at least hook_seconds, and the video ends before the
-    sound does, so fewer than n times can come back."""
+    """End time of each slide. With a sound, the first cut comes on the first beat after
+    hook_seconds (most viewers who leave do it before anything changes), then every 2, 4 or 8 beats
+    on the beats that hit hardest. The video stays near video_seconds and ends before the sound
+    does, so fewer than n times can come back."""
     if not sound:
-        step = cfg["slide_seconds"]
-        ends = [cfg["hook_seconds"] + step * i for i in range(n)]
-        return [max(e, cfg["hook_seconds"]) for e in ends]
-    info = beat_analysis(sound)
-    beat, first, acc = 60 / info["bpm"], info["first"], info["accents"]
-    k = beats_per_slide(beat, cfg)
-    times = first + beat * np.arange(len(acc))
-
-    def first_cut(o):  # index of the first cut on grid o after the hook has had its time
-        i = o
-        while i < len(times) and times[i] < cfg["hook_seconds"] - 0.01:
-            i += k
-        return i
-    # the grid of cuts whose beats hit hardest; of it and the one half a grid over (beat 1 or 3
-    # of the bar, say), take the one that ends the hook sooner unless its beats are much weaker
-    strength = [acc[o::k].mean() if len(acc[o::k]) else 0 for o in range(k)]
-    best = int(np.argmax(strength))
-    other = (best + k // 2) % k
-    if k >= 2 and strength[other] >= 0.75 * strength[best] and first_cut(other) < first_cut(best):
-        best = other
-    i0 = first_cut(best)
-    t0 = first + beat * i0
-    ends = [t0 + k * beat * j for j in range(n)]
-    # a loop would jump back to the sound's start mid-video, off the beat: drop images instead
-    end_by = info["duration"] - 0.05 - cfg["fade_out"]
+        ends = [cfg["hook_seconds"] + cfg["slide_seconds"] * i for i in range(n)]
+        end_by = math.inf
+    else:
+        info = beat_analysis(sound)
+        beat, first, acc = 60 / info["bpm"], info["first"], info["accents"]
+        k = beats_per_slide(beat, cfg)
+        # the grid of cuts whose beats hit hardest
+        best = int(np.argmax([acc[o::k].mean() if len(acc[o::k]) else 0 for o in range(k)]))
+        i0 = max(0, math.ceil((cfg["hook_seconds"] - 0.01 - first) / beat))
+        i1 = best
+        while i1 - i0 < k / 2:  # the second slide gets at least half the usual time
+            i1 += k
+        ends = [first + beat * i for i in [i0] + [i1 + k * j for j in range(n - 1)]]
+        # a loop would jump back to the sound's start mid-video, off the beat: drop images instead
+        end_by = info["duration"] - 0.05 - cfg["fade_out"]
+    if cfg["video_seconds"]:
+        end_by = min(end_by, cfg["video_seconds"] + cfg["slide_seconds"] / 2 - cfg["fade_out"])
     while len(ends) > max(1, cfg["min_slides"]) and ends[-1] > end_by:
         ends.pop()
     return ends
@@ -713,7 +707,7 @@ def build_slideshow_video(sources, out_dir, hook, cfg, sound=None):
     fps = next((r for r in map(clip_fps, filter(is_clip, sources)) if r), cfg["fps"])
     ends = slide_times(len(sources), sound, cfg)
     if len(ends) < len(sources):
-        print(f"    the sound ends at {beat_info(sound)[2]:.1f} s: using the first {len(ends)} of {len(sources)} images")
+        print(f"    using the first {len(ends)} of {len(sources)}: more would be too long")
         sources = sources[:len(ends)]
     fade = cfg["fade_out"]
     ends[-1] += fade  # the last image gets its full time, then fades out

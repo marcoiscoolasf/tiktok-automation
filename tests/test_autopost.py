@@ -139,7 +139,9 @@ class SlideTimesTest(unittest.TestCase):
                     beats_in = (t - first) / beat
                     self.assertLess(abs(beats_in - round(beats_in)) * beat, 0.02, f"cut at {t:.3f}s is off the beat")
                 # cuts keep their place in the bar: always 1, 2, 4 or 8 beats apart, never 3
-                apart = {round(x / beat) for x in np.diff(ends)}
+                # (the first cut is the exception: it comes on the first beat after hook_seconds)
+                self.assertLess(ends[0], self.cfg["hook_seconds"] + beat)
+                apart = {round(x / beat) for x in np.diff(ends[1:])}
                 self.assertEqual(len(apart), 1)
                 self.assertIn(apart.pop(), (1, 2, 4, 8))
 
@@ -165,7 +167,7 @@ class SlideTimesTest(unittest.TestCase):
             autopost._BEATS.clear()
             ends = autopost.slide_times(4, wav, self.cfg)
             beat = 60 / bpm
-            for t in ends:
+            for t in ends[1:]:
                 self.assertEqual(round((t - first) / beat) % 4, 2, f"cut at {t:.2f}s is not on a loud beat")
 
     @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
@@ -178,6 +180,17 @@ class SlideTimesTest(unittest.TestCase):
             ends = autopost.slide_times(8, wav, self.cfg)
             self.assertLess(len(ends), 8)
             self.assertLessEqual(ends[-1] + self.cfg["fade_out"], 9.0)
+
+    @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
+    def test_long_sets_stop_near_video_seconds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "long.wav"
+            click_track(wav, bpm=116, seconds=40.0)
+            autopost._BEATS.clear()
+            for sound in (wav, None):
+                length = autopost.slide_times(15, sound, self.cfg)[-1] + self.cfg["fade_out"]
+                self.assertAlmostEqual(length, self.cfg["video_seconds"], delta=1.2)
+            self.assertEqual(len(autopost.slide_times(15, wav, dict(self.cfg, video_seconds=0))), 15)
 
 
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
